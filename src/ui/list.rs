@@ -112,8 +112,8 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, w: u16) {
             put(f, 0, y, 1, "▌", bold(BLUE));
             put(f, 0, y + 1, 1, "▌", bold(BLUE));
         }
-        plot(f, y, &track.node, &app.view, c.is_worktree());
-        plot(f, y + 1, &track.link, &app.view, false);
+        plot(f, y, &track.node, &app.view);
+        plot(f, y + 1, &track.link, &app.view);
         summary(
             f,
             y,
@@ -121,19 +121,20 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, w: u16) {
             &cols,
             lane,
             app.history.head.as_deref() == Some(&c.id),
+            &mut app.view,
         );
         cols.metadata(f, y, c);
     }
 }
 
-fn plot(f: &mut Frame, y: u16, line: &[Glyph], view: &View, working: bool) {
+fn plot(f: &mut Frame, y: u16, line: &[Glyph], view: &View) {
     let left = view.graph_start;
     let right = left + view.graph_width;
     for (i, g) in line.iter().enumerate().take(right).skip(left) {
         if g.mark == ' ' {
             continue;
         }
-        let color = if working && g.mark == '○' {
+        let color = if g.mark == crate::graph::WORKTREE_MARK {
             GOLD
         } else {
             LANES[g.lane % LANES.len()]
@@ -156,7 +157,15 @@ fn plot(f: &mut Frame, y: u16, line: &[Glyph], view: &View, working: bool) {
     }
 }
 
-fn summary(f: &mut Frame, y: u16, c: &Commit, cols: &Columns, lane: Color, is_head: bool) {
+fn summary(
+    f: &mut Frame,
+    y: u16,
+    c: &Commit,
+    cols: &Columns,
+    lane: Color,
+    is_head: bool,
+    view: &mut View,
+) {
     let mut x = cols.summary;
     let mut room = cols.room;
     for (index, label) in c.labels.iter().enumerate() {
@@ -176,6 +185,7 @@ fn summary(f: &mut Frame, y: u16, c: &Commit, cols: &Columns, lane: Color, is_he
         let text = format!(" {} ", clip(&label.name, cap - 2));
         let used = width(&text) + 1;
         put(f, x, y, room, &text, bold(BG).bg(color));
+        view.labels.push((Rect::new(x, y, used - 1, 1), index));
         x += used;
         room -= used;
     }

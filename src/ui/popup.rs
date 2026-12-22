@@ -1,5 +1,5 @@
 use super::*;
-use crate::git::Kind;
+use crate::git::{History, Kind};
 use ratatui::{
     text::Line,
     widgets::{Block, BorderType, Clear, Paragraph},
@@ -49,7 +49,7 @@ pub(super) fn details(
     count
 }
 
-fn dialog(f: &mut Frame, area: Rect, title: &str, w: u16, h: u16) -> Rect {
+pub(super) fn dialog(f: &mut Frame, area: Rect, title: &str, w: u16, h: u16) -> Rect {
     let width = w.min(area.width - 2);
     let height = h.min(area.height - 2);
     let pos = Rect::new(
@@ -58,6 +58,19 @@ fn dialog(f: &mut Frame, area: Rect, title: &str, w: u16, h: u16) -> Rect {
         width,
         height,
     );
+    panel(f, pos, title)
+}
+
+pub(super) fn panel(f: &mut Frame, pos: Rect, title: &str) -> Rect {
+    // 左邊框落在全形字的第二格時，先清掉第一格，避免終端機跳過邊框。
+    if let Some(x) = pos.x.checked_sub(1) {
+        for y in pos.top()..pos.bottom() {
+            let cell = &mut f.buffer_mut()[(x, y)];
+            if width(cell.symbol()) > 1 {
+                cell.set_char(' ');
+            }
+        }
+    }
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(ink(BLUE))
@@ -69,29 +82,25 @@ fn dialog(f: &mut Frame, area: Rect, title: &str, w: u16, h: u16) -> Rect {
     inside
 }
 
-pub(super) fn branches(f: &mut Frame, area: Rect, app: &mut App, pos: usize) {
-    let len = app.history.branches.len() + 1;
-    let block = dialog(
-        f,
-        area,
-        "篩選歷史 · 不切換工作分支",
-        54,
-        len.min(14) as u16 + 2,
-    );
+pub(super) fn branches(f: &mut Frame, area: Rect, pos: usize, history: &History, view: &mut View) {
+    let len = history.branches.len() + 1;
+    let block = dialog(f, area, "分支 · Enter 篩選歷史", 54, len.min(14) as u16 + 2);
     let count = usize::from(block.height);
     let start = (pos + 1).saturating_sub(count);
-    app.view.popup_top = block.y;
-    app.view.popup_start = start;
-    app.view.popup_count = count;
+    view.popup = block;
+    view.popup_start = start;
     for i in start..(start + count).min(len) {
         let y = block.y + (i - start) as u16;
         let (ty, name, color) = if i == 0 {
             ("全部", "全部分支", GREEN)
         } else {
-            let branch = &app.history.branches[i - 1];
+            let branch = &history.branches[i - 1].label;
             if branch.kind == Kind::Remote {
                 ("遠端", branch.name.as_str(), LAVENDER)
             } else {
+                if branch.name == history.branch {
+                    put(f, block.x + 7, y, 1, &HEAD_MARK.to_string(), bold(BLUE));
+                }
                 ("本機", branch.name.as_str(), BLUE)
             }
         };
@@ -102,10 +111,10 @@ pub(super) fn branches(f: &mut Frame, area: Rect, app: &mut App, pos: usize) {
         put(f, block.x + 2, y, 4, ty, ink(color));
         put(
             f,
-            block.x + 8,
+            block.x + 9,
             y,
-            block.width - 9,
-            &clip(name, block.width - 9),
+            block.width - 10,
+            &clip(name, block.width - 10),
             ink(TEXT),
         );
     }
@@ -115,6 +124,7 @@ pub(super) fn help(f: &mut Frame, area: Rect) {
     let shortcuts = [
         ("↑↓  j k", "選取提交"),
         ("Enter", "檢視變更與差異"),
+        ("右鍵  m", "切換、合併、Pull、Push"),
         ("/  n N", "搜尋、下筆、上筆"),
         ("b  a", "分支篩選、全部"),
         ("R", "顯示或隱藏遠端"),

@@ -1,7 +1,9 @@
 mod list;
+mod menu;
 mod popup;
 
 use crate::app::{App, Mode, View};
+use crate::graph::HEAD_MARK;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -77,6 +79,14 @@ fn clip(text: &str, space: u16) -> String {
     s
 }
 
+// 游標在可見範圍內移動時，項目要留在原處，才不會點到另一項。
+fn visible_start(first: usize, cursor: usize, count: usize, len: usize) -> usize {
+    first
+        .min(cursor)
+        .max((cursor + 1).saturating_sub(count))
+        .min(len.saturating_sub(count))
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     let (w, h) = (area.width, area.height);
@@ -96,7 +106,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     app.view.top = HEADER;
     app.view.count = count as usize;
-    app.keep_visible();
+    app.first = visible_start(
+        app.first,
+        app.selected,
+        app.view.count,
+        app.history.commits.len(),
+    );
     list::draw(f, app, w);
     if let Mode::Detail {
         lines,
@@ -109,8 +124,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.view.detail_count = popup::details(f, rect, lines, scroll, *offset);
     }
     footer(f, app, w, h);
-    match app.mode {
-        Mode::Branches(pos) => popup::branches(f, area, app, pos),
+    match &mut app.mode {
+        Mode::Branches(pos) => popup::branches(f, area, *pos, &app.history, &mut app.view),
+        Mode::Menu(items) => menu::draw(f, area, items, &app.history.branch, &mut app.view),
+        mode @ (Mode::ConfirmMerge(_) | Mode::ConfirmPush(_)) => {
+            menu::confirm(f, area, mode, &app.history, &mut app.view)
+        }
         Mode::Help => popup::help(f, area),
         _ => {}
     }
@@ -130,7 +149,14 @@ fn header(f: &mut Frame, app: &mut App, w: u16) {
         &clip(scope, branch_x.saturating_sub(11)),
         bold(TEXT),
     );
-    put(f, branch_x, 0, w, &format!("● {branch}"), bold(BLUE));
+    put(
+        f,
+        branch_x,
+        0,
+        w,
+        &format!("{HEAD_MARK} {branch}"),
+        bold(BLUE),
+    );
     let remote = if app.filter.show_remotes {
         "R 遠端 ✓"
     } else {
@@ -203,14 +229,18 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
         ink(color),
     );
     let actions = match app.mode {
-        Mode::Browse if w < 50 => "↑↓  Enter 詳情  / 搜尋  ?  q",
-        Mode::Browse if w < 74 => "↑↓ 移動  Enter 詳情  / 搜尋  r 更新  ? 說明  q",
+        Mode::Browse if w < 50 => "↑↓ Enter 詳情 m 選單 / ? q",
+        Mode::Browse if w < 74 => "↑↓ 移動  Enter 詳情  右鍵/m 選單  / 搜尋  ?  q",
         Mode::Browse if app.history.has_more => {
-            "↑↓ 移動   Enter 詳情   / 搜尋   l 載入更多   r 更新   ? 說明   q 離開"
+            "↑↓ 移動  Enter 詳情  右鍵/m 選單  / 搜尋  l 載入更多  r 更新  ?  q 離開"
         }
-        Mode::Browse => "↑↓ 移動   Enter 詳情   / 搜尋   b 分支   r 更新   ? 說明   q 離開",
+        Mode::Browse => "↑↓ 移動  Enter 詳情  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開",
         Mode::Search => "Enter 確認  Esc 取消  n/N 上下筆",
-        Mode::Branches(_) => "↑↓ 選擇  Enter 套用  Esc 取消",
+        Mode::Branches(_) => "右鍵/m 選單  Enter 篩選  Esc 取消",
+        Mode::Menu(_) => "↑↓ 選擇  Enter 執行  Esc 取消",
+        Mode::ConfirmMerge(_) => "Esc 取消合併",
+        Mode::ConfirmPush(_) => "Esc 取消推送",
+        Mode::Syncing(_) => "Git 傳輸中，請稍候",
         Mode::Detail { .. } => "Esc 返回  ↑↓ 捲動  ←→ 水平捲動  PgUp/PgDn 翻頁",
         Mode::Help => "按任意鍵關閉說明",
     };

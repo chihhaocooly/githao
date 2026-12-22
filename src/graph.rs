@@ -1,5 +1,8 @@
 use crate::git::Commit;
 
+pub const HEAD_MARK: char = '○';
+pub const WORKTREE_MARK: char = '◇';
+
 #[derive(Clone, Copy, Debug)]
 pub struct Glyph {
     pub mark: char,
@@ -31,11 +34,18 @@ struct Tracks<'a> {
 }
 
 impl Graph {
-    pub fn build(commits: &[Commit]) -> Self {
+    pub fn build(commits: &[Commit], head: Option<&str>) -> Self {
         let mut tracks = Tracks::default();
         let mut graph = Self::default();
         for commit in commits {
-            let row = tracks.advance(commit);
+            let mark = if commit.is_worktree() {
+                WORKTREE_MARK
+            } else if head == Some(&commit.id) {
+                HEAD_MARK
+            } else {
+                '●'
+            };
+            let row = tracks.advance(commit, mark);
             graph.width = graph.width.max(row.node.len()).max(row.link.len());
             graph.rows.push(row);
         }
@@ -76,11 +86,11 @@ impl<'a> Tracks<'a> {
         column
     }
 
-    fn advance(&mut self, commit: &'a Commit) -> Row {
+    fn advance(&mut self, commit: &'a Commit, mark: char) -> Row {
         let column = self
             .find(&commit.id)
             .unwrap_or_else(|| self.assign(&commit.id));
-        let node = self.node(column, commit.is_worktree());
+        let node = self.node(column, mark);
         let (lane, targets) = self.route(column, &commit.parents);
         let link = self.links(column, lane, &node, &targets);
         while self.slots.last().is_some_and(Option::is_none) {
@@ -89,13 +99,13 @@ impl<'a> Tracks<'a> {
         Row { node, link, column }
     }
 
-    fn node(&self, column: usize, working: bool) -> Vec<Glyph> {
+    fn node(&self, column: usize, node_mark: char) -> Vec<Glyph> {
         self.slots
             .iter()
             .enumerate()
             .flat_map(|(i, s)| {
                 let mark = if i == column {
-                    if working { '○' } else { '●' }
+                    node_mark
                 } else if s.is_some() {
                     '│'
                 } else {

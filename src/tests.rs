@@ -1,3 +1,5 @@
+mod menu;
+
 use super::*;
 use crate::{
     app::Mode,
@@ -27,12 +29,15 @@ fn line(row: &[Glyph]) -> String {
 
 #[test]
 fn main_stays_left_when_a_feature_folds_into_its_parent() {
-    let g = Graph::build(&[
-        commit("m", &["a", "b"]),
-        commit("b", &["r"]),
-        commit("a", &["r"]),
-        commit("r", &[]),
-    ]);
+    let g = Graph::build(
+        &[
+            commit("m", &["a", "b"]),
+            commit("b", &["r"]),
+            commit("a", &["r"]),
+            commit("r", &[]),
+        ],
+        None,
+    );
     assert_eq!(line(&g.rows[0].link), "├─╮");
     assert_eq!(line(&g.rows[1].node), "│ ●");
     assert_eq!(line(&g.rows[2].link), "├─╯");
@@ -43,12 +48,15 @@ fn main_stays_left_when_a_feature_folds_into_its_parent() {
 
 #[test]
 fn octopus_and_existing_parent_lanes() {
-    let g = Graph::build(&[
-        commit("m", &["a", "b", "c"]),
-        commit("c", &["a"]),
-        commit("b", &["a"]),
-        commit("a", &[]),
-    ]);
+    let g = Graph::build(
+        &[
+            commit("m", &["a", "b", "c"]),
+            commit("c", &["a"]),
+            commit("b", &["a"]),
+            commit("a", &[]),
+        ],
+        None,
+    );
     assert_eq!(line(&g.rows[0].link), "├─┬─╮");
     assert_eq!(line(&g.rows[1].link), "├─┼─╯");
     assert_eq!(line(&g.rows[2].link), "├─╯");
@@ -58,6 +66,21 @@ fn octopus_and_existing_parent_lanes() {
 #[test]
 fn terminal_escape_sequences_are_neutralized() {
     assert_eq!(git::clean("a\x1b[2J\u{202e}b\tc"), "a [2J b c");
+}
+
+#[test]
+fn hollow_circle_marks_head_even_on_a_side_lane() {
+    let commits = [
+        commit("other", &["base"]),
+        commit("head", &["base"]),
+        commit("base", &[]),
+    ];
+    let graph = Graph::build(&commits, Some("head"));
+    assert_eq!(line(&graph.rows[0].node), "●");
+    assert_eq!(line(&graph.rows[1].node), "│ ○");
+    assert_eq!(line(&graph.rows[2].node), "●");
+    let filtered = Graph::build(&commits[..1], Some("head"));
+    assert_eq!(line(&filtered.rows[0].node), "●");
 }
 
 fn key(app: &mut App, code: K) {
@@ -118,7 +141,7 @@ fn demo_real_git_actions_are_read_only() {
     let tmp = demo::create().unwrap();
     let dir = tmp.path();
     let before = raw_git(dir, &["status", "-sb"]);
-    let mut app = App::new(Repository::open(dir).unwrap(), 3).unwrap();
+    let mut app = App::new(Repository::demo(&tmp), 3).unwrap();
     assert_eq!(app.history.commits.len(), 4);
     assert!(app.history.has_more);
     assert!(app.current().unwrap().is_worktree());
@@ -153,15 +176,23 @@ fn demo_real_git_actions_are_read_only() {
     assert_eq!(app.history.branch, "main");
     key(&mut app, K::Char('a'));
     key(&mut app, K::Char('R'));
-    assert!(app.history.branches.iter().all(|r| r.kind != Kind::Remote));
+    assert!(
+        app.history
+            .branches
+            .iter()
+            .all(|r| r.label.kind != Kind::Remote)
+    );
     assert_eq!(raw_git(dir, &["status", "-sb"]), before);
 }
 
 #[test]
 fn narrow_wide_and_mouse_events() {
     let tmp = demo::create().unwrap();
-    let mut app = App::new(Repository::open(tmp.path()).unwrap(), 500).unwrap();
+    let mut app = App::new(Repository::demo(&tmp), 500).unwrap();
     let wide = screen(&mut app, 96, 29);
+    assert!(wide.lines().next().unwrap().contains("○ main"));
+    assert!(wide.lines().nth(3).unwrap().contains('◇'));
+    assert!(wide.lines().nth(5).unwrap().contains('○'));
     assert!(wide.find("日期").unwrap() < wide.find("作者").unwrap());
     assert!(wide.contains("日期") && wide.contains("作者") && wide.contains("提交碼"));
     assert!(wide.contains("├─╮") && wide.contains("│ │ ●"));

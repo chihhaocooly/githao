@@ -32,9 +32,32 @@ fn rejects_ambiguous_or_invalid_options() {
 }
 
 #[test]
+fn demo_ignores_external_git_config_after_setup() {
+    let output = binary()
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.bare")
+        .env("GIT_CONFIG_VALUE_0", "true")
+        .args(["--demo", "--print"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("[origin/main]")
+    );
+}
+
+#[test]
 fn pipes_stay_plain_even_when_color_requested() {
     let output = binary().args(["--demo", "--color"]).output().unwrap();
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("├─╮") && text.contains("[main]") && !text.contains('\x1b'));
+    assert!(text.starts_with('◇'));
+    assert_eq!(text.matches('○').count(), 1);
+    assert!(
+        text.lines()
+            .any(|s| s.starts_with('○') && s.contains("[main]"))
+    );
 }

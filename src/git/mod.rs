@@ -1,14 +1,19 @@
+mod branches;
 mod parse;
+mod sync;
 
+pub use branches::Checkout;
 use std::{
     collections::HashMap,
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+pub use sync::{Direction, Transfer, Upstream};
 
 const MAX_DIFF_BYTES: u64 = 1024 * 1024;
 const LOG_FORMAT: &str = "--format=%H%x00%P%x00%as%x00%an%x00%s";
+const REF_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -22,6 +27,18 @@ pub enum Kind {
 pub struct Label {
     pub name: String,
     pub kind: Kind,
+}
+
+impl Label {
+    pub fn is_branch(&self) -> bool {
+        self.kind == Kind::Local || (self.kind == Kind::Remote && !self.name.ends_with("/HEAD"))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Branch {
+    pub label: Label,
+    pub id: String,
 }
 
 #[derive(Debug, Default)]
@@ -56,8 +73,10 @@ pub struct History {
     pub commits: Vec<Commit>,
     pub branch: String,
     pub head: Option<String>,
+    pub remote_upstream: Option<Upstream>,
     pub changes: Vec<String>,
-    pub branches: Vec<Label>,
+    pub branches: Vec<Branch>,
+    remotes: Vec<String>,
     pub has_more: bool,
 }
 
@@ -71,85 +90,125 @@ pub struct Filter {
 pub struct Repository {
     path: PathBuf,
     pub name: String,
-}
-
-fn git(path: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    // -C 指定的工作目錄應優先於外層 Git 子程序傳入的位置。
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_NAMESPACE",
-    ] {
-        cmd.env_remove(key);
-    }
-    cmd.current_dir(path)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args([
-            "--no-pager",
-            "--no-optional-locks",
-            "-c",
-            "color.ui=false",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.quotePath=false",
-        ])
-        .stdin(Stdio::null());
-    cmd
-}
-
-fn output(path: &Path, args: &[&str]) -> io::Result<String> {
-    let out = git(path).args(args).output()?;
-    if !out.status.success() {
-        return Err(io::Error::other(format!(
-            "Git {} 讀取失敗，請確認工作目錄與存取權限",
-            args[0]
-        )));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    is_demo: bool,
 }
 
 impl Repository {
-    pub fn open(dir: &Path) -> io::Result<Self> {
-        let root = output(dir, &["rev-parse", "--show-toplevel"]).map_err(|e| {
-            if e.kind() == io::ErrorKind::NotFound && dir.exists() {
-                io::Error::other("找不到 Git，請確認 Git 已安裝")
-            } else {
-                io::Error::other("無法開啟 Git 工作目錄。請在專案內執行，或用 githao --demo 試跑")
+    pub fn demo(dir: &tempfile::TempDir) -> Self {
+        Self {
+            path: dir.path().into(),
+            name: "示範專案".into(),
+            is_demo: true,
+        }
+    }
+
+    pub(crate) fn git(&self) -> Command {
+        let mut cmd = Command::new("git");
+        if self.is_demo {
+            // 示範期間也須隔離使用者的 hooks、遠端網址改寫與推送設定。
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("GIT_") {
+                    cmd.env_remove(key);
+                }
             }
-        })?;
-        let path = PathBuf::from(root.strip_suffix('\n').unwrap_or(&root));
-        let name = clean(&path.file_name().unwrap_or_default().to_string_lossy());
-        Ok(Self { path, name })
+            cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args([
+                    "-c",
+                    "user.name=Demo",
+                    "-c",
+                    "user.email=demo@example.invalid",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ]);
+        }
+        // -C 指定的工作目錄應優先於外層 Git 子程序傳入的位置。
+        for key in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_NAMESPACE",
+        ] {
+            cmd.env_remove(key);
+        }
+        cmd.current_dir(&self.path)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args([
+                "--no-pager",
+                "--no-optional-locks",
+                "-c",
+                "color.ui=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.quotePath=false",
+            ])
+            .stdin(Stdio::null());
+        cmd
+    }
+
+    fn output(&self, args: &[&str]) -> io::Result<String> {
+        let out = self.git().args(args).output()?;
+        if !out.status.success() {
+            return Err(io::Error::other(format!(
+                "Git {} 讀取失敗，請確認工作目錄與存取權限",
+                args[0]
+            )));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    pub fn open(dir: &Path) -> io::Result<Self> {
+        let mut repo = Self {
+            path: dir.into(),
+            name: String::new(),
+            is_demo: false,
+        };
+        let root = repo
+            .output(&["rev-parse", "--show-toplevel"])
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound && dir.exists() {
+                    io::Error::other("找不到 Git，請確認 Git 已安裝")
+                } else {
+                    io::Error::other(
+                        "無法開啟 Git 工作目錄。請在專案內執行，或用 githao --demo 試跑",
+                    )
+                }
+            })?;
+        repo.path = PathBuf::from(root.strip_suffix('\n').unwrap_or(&root));
+        repo.name = clean(&repo.path.file_name().unwrap_or_default().to_string_lossy());
+        Ok(repo)
+    }
+
+    fn status(&self, untracked: &str) -> io::Result<History> {
+        let status = self.output(&["status", "--porcelain=v2", "-z", "--branch", untracked])?;
+        Ok(parse::status(&status))
     }
 
     pub fn history(&self, filter: &Filter) -> io::Result<History> {
-        let status = output(
-            &self.path,
-            &[
-                "status",
-                "--porcelain=v2",
-                "-z",
-                "--branch",
-                "--untracked-files=normal",
-            ],
-        )?;
-        let mut history = parse::status(&status);
-        let refs = output(
-            &self.path,
-            &[
-                "for-each-ref",
-                "--format=%(refname)%00%(objectname)%00%(*objectname)",
-                "refs/heads",
-                "refs/remotes",
-                "refs/tags",
-            ],
-        )?;
+        let mut history = self.status("--untracked-files=normal")?;
+        let refs = self.output(&[
+            "for-each-ref",
+            REF_FORMAT,
+            "refs/heads",
+            "refs/remotes",
+            "refs/tags",
+        ])?;
         let labels = parse::labels(&refs, &mut history, filter.show_remotes);
+        if history.remote_upstream.is_some()
+            || history
+                .branches
+                .iter()
+                .any(|b| b.label.kind == Kind::Remote)
+        {
+            history.remotes = self
+                .output(&["remote"])?
+                .lines()
+                .map(str::to_owned)
+                .collect();
+        }
         let current = filter
             .branch
             .as_ref()
@@ -205,12 +264,12 @@ impl Repository {
             }
         }
         args.push("--");
-        parse::commits(&output(&self.path, &args)?, labels)
+        parse::commits(&self.output(&args)?, labels)
     }
 
     pub fn details(&self, history: &History, commit: &Commit) -> io::Result<Vec<String>> {
         let mut lines = Vec::new();
-        let mut cmd = git(&self.path);
+        let mut cmd = self.git();
         if commit.is_worktree() {
             lines.extend(history.changes.iter().cloned());
             lines.push(String::new());

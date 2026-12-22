@@ -1,10 +1,14 @@
+mod menu;
+mod mouse;
+mod sync;
+
 use crate::{
-    git::{Commit, Filter, History, Repository},
+    git::{Branch, Commit, Filter, History, Label, Repository, Transfer},
     graph::Graph,
 };
-use crossterm::event::{
-    KeyCode as K, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind as Mouse,
-};
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
+pub use menu::{Action, Menu};
+use ratatui::layout::Rect;
 use std::io;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -12,6 +16,10 @@ pub enum Mode {
     Browse,
     Search,
     Branches(usize),
+    Menu(Menu),
+    ConfirmMerge(Branch),
+    ConfirmPush(String),
+    Syncing(Transfer),
     Help,
     Detail {
         lines: Vec<String>,
@@ -25,9 +33,10 @@ pub struct View {
     pub top: u16,
     pub count: usize,
     pub detail_count: usize,
-    pub popup_top: u16,
+    pub popup: Rect,
     pub popup_start: usize,
-    pub popup_count: usize,
+    pub labels: Vec<(Rect, usize)>,
+    pub confirm: Rect,
     pub graph_start: usize,
     pub graph_width: usize,
     pub remote_x: u16,
@@ -57,7 +66,7 @@ impl App {
         };
         let history = repo.history(&filter)?;
         Ok(Self {
-            graph: Graph::build(&history.commits),
+            graph: Graph::build(&history.commits, history.head.as_deref()),
             history,
             repo,
             filter,
@@ -88,21 +97,12 @@ impl App {
                 .position(|c| old.is_some_and(|o| o.id == c.id))
                 .unwrap_or(0)
         };
-        self.graph = Graph::build(&history.commits);
+        self.graph = Graph::build(&history.commits, history.head.as_deref());
         self.history = history;
         self.filter = filter;
         self.mode = Mode::Browse;
         self.notice = "已更新".into();
         Ok(())
-    }
-
-    pub fn keep_visible(&mut self) {
-        let count = self.view.count.max(1);
-        self.first = self
-            .first
-            .min(self.selected)
-            .max((self.selected + 1).saturating_sub(count))
-            .min(self.history.commits.len().saturating_sub(count));
     }
 
     fn choose(&mut self, index: usize) {
@@ -142,11 +142,30 @@ impl App {
         let branch = index
             .checked_sub(1)
             .and_then(|i| self.history.branches.get(i))
-            .cloned();
+            .map(|b| b.label.clone());
+        self.filter_branch(branch)
+    }
+
+    fn filter_branch(&mut self, branch: Option<Label>) -> io::Result<()> {
         self.reload(Filter {
             branch,
             ..self.filter.clone()
         })
+    }
+
+    fn branch_key(&mut self, key: K, cursor: usize) -> io::Result<()> {
+        let page = usize::from(self.view.popup.height);
+        if let Some(i) = navigate(key, cursor, page, self.history.branches.len()) {
+            self.mode = Mode::Branches(i);
+            return Ok(());
+        }
+        match key {
+            K::Enter => self.branch(cursor)?,
+            K::Char('m') => self.branch_menu(cursor, None),
+            K::Esc | K::Char('q' | 'b') => self.mode = Mode::Browse,
+            _ => {}
+        }
+        Ok(())
     }
 
     fn browse(&mut self, key: K) -> io::Result<()> {
@@ -177,10 +196,11 @@ impl App {
                     .history
                     .branches
                     .iter()
-                    .position(|b| Some(b) == self.filter.branch.as_ref());
+                    .position(|b| Some(&b.label) == self.filter.branch.as_ref());
                 self.mode = Mode::Branches(i.map_or(0, |n| n + 1));
             }
             K::Char('a') => self.branch(0)?,
+            K::Char('m') => self.commit_menu(None),
             K::Char('R') => {
                 self.reload(Filter {
                     show_remotes: !self.filter.show_remotes,
@@ -201,32 +221,27 @@ impl App {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> io::Result<()> {
-        self.notice.clear();
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == K::Char('c') {
             self.quit = true;
             return Ok(());
         }
+        if matches!(self.mode, Mode::Syncing(_)) {
+            return Ok(());
+        }
+        self.notice.clear();
         match &mut self.mode {
             Mode::Browse => self.browse(key.code)?,
             Mode::Help => self.mode = Mode::Browse,
+            Mode::Menu(_) => self.menu_key(key.code)?,
+            Mode::Syncing(_) => {}
+            Mode::ConfirmMerge(_) | Mode::ConfirmPush(_) => match key.code {
+                K::Char('y') if key.modifiers.is_empty() => self.confirm_action(),
+                K::Esc | K::Char('n' | 'q') => self.mode = Mode::Browse,
+                _ => {}
+            },
             Mode::Branches(cursor) => {
-                if let Some(index) = navigate(
-                    key.code,
-                    *cursor,
-                    self.view.popup_count,
-                    self.history.branches.len(),
-                ) {
-                    *cursor = index;
-                } else {
-                    match key.code {
-                        K::Enter => {
-                            let i = *cursor;
-                            self.branch(i)?;
-                        }
-                        K::Esc | K::Char('q' | 'b') => self.mode = Mode::Browse,
-                        _ => {}
-                    }
-                }
+                let cursor = *cursor;
+                self.branch_key(key.code, cursor)?;
             }
             Mode::Search => {
                 match key.code {
@@ -264,64 +279,6 @@ impl App {
                     }
                 }
             }
-        }
-        Ok(())
-    }
-
-    pub fn mouse(&mut self, event: MouseEvent) -> io::Result<()> {
-        let y = event.row;
-        if matches!(self.mode, Mode::Browse)
-            && y == 1
-            && event.kind == Mouse::Down(MouseButton::Left)
-        {
-            return self.browse(K::Char(if event.column >= self.view.remote_x {
-                'R'
-            } else {
-                'b'
-            }));
-        }
-        match event.kind {
-            Mouse::ScrollUp | Mouse::ScrollDown => {
-                let key = if event.kind == Mouse::ScrollUp {
-                    K::Up
-                } else {
-                    K::Down
-                };
-                self.key(KeyEvent::from(key))?;
-            }
-            Mouse::Down(MouseButton::Left) => match self.mode {
-                Mode::Branches(_) => {
-                    if let Some(i) = y
-                        .checked_sub(self.view.popup_top)
-                        .map(usize::from)
-                        .filter(|i| *i < self.view.popup_count)
-                    {
-                        self.branch(self.view.popup_start + i)?;
-                    } else {
-                        self.mode = Mode::Browse;
-                    }
-                }
-                Mode::Browse | Mode::Detail { .. } => {
-                    if let Some(row) = y
-                        .checked_sub(self.view.top)
-                        .map(|i| usize::from(i) / 2)
-                        .filter(|i| *i < self.view.count)
-                    {
-                        let index = self.first + row;
-                        if index < self.history.commits.len() {
-                            let open =
-                                self.selected == index || matches!(self.mode, Mode::Detail { .. });
-                            self.selected = index;
-                            if open {
-                                self.open_details()?;
-                            }
-                        }
-                    }
-                }
-                Mode::Help => self.mode = Mode::Browse,
-                _ => {}
-            },
-            _ => {}
         }
         Ok(())
     }

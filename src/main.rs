@@ -3,7 +3,7 @@ mod demo;
 mod git;
 mod graph;
 mod ui;
-use app::App;
+use app::{App, Mode};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
     execute,
@@ -17,6 +17,7 @@ use std::{
 };
 const MAX_LIMIT: usize = 100_000;
 const DEFAULT_LIMIT: usize = 500;
+const TRANSFER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const USAGE: &str = "githao  ·  互動式 Git 分支圖
 
   githao [路徑]               開啟指定專案，預設為目前目錄
@@ -28,7 +29,7 @@ const USAGE: &str = "githao  ·  互動式 Git 分支圖
   githao -V, --version        版本資訊
   githao -h, --help           這份說明
 
-  ↑↓ 選擇  Enter 詳情  / 搜尋  b 分支  r 更新  ? 說明  q 離開";
+  ↑↓ 選擇  Enter 詳情  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開";
 
 #[derive(Default)]
 struct Options {
@@ -126,7 +127,11 @@ fn interactive(mut app: App) -> io::Result<()> {
     let _screen = Screen;
     execute!(io::stdout(), EnableMouseCapture)?;
     while !app.quit {
+        app.poll_transfer();
         terminal.draw(|f| ui::draw(f, &mut app))?;
+        if matches!(app.mode, Mode::Syncing(_)) && !event::poll(TRANSFER_POLL_INTERVAL)? {
+            continue;
+        }
         let action = match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
             Event::Mouse(mouse) => app.mouse(mouse),
@@ -142,15 +147,10 @@ fn interactive(mut app: App) -> io::Result<()> {
 fn run() -> io::Result<()> {
     let Some(opts) = parse()? else { return Ok(()) };
     let demo = opts.demo.then(demo::create).transpose()?;
-    let dir = demo
-        .as_ref()
-        .map(|d| d.path().to_owned())
-        .or(opts.dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let mut repo = Repository::open(&dir)?;
-    if opts.demo {
-        repo.name = "示範專案".into();
-    }
+    let repo = match &demo {
+        Some(dir) => Repository::demo(dir),
+        None => Repository::open(&opts.dir.unwrap_or_else(|| PathBuf::from(".")))?,
+    };
     let app = App::new(repo, opts.limit.unwrap_or(DEFAULT_LIMIT))?;
     if opts.print || !io::stdout().is_terminal() || !io::stdin().is_terminal() {
         plain(&app)

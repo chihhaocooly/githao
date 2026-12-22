@@ -1,4 +1,4 @@
-use super::{Commit, History, Kind, Label, clean};
+use super::{Branch, Commit, History, Kind, Label, Upstream, clean};
 use std::{collections::HashMap, io};
 
 fn is_oid(s: &str) -> bool {
@@ -68,8 +68,14 @@ pub(super) fn labels(
             name: clean(name),
             kind,
         };
-        if kind != Kind::Tag && !(kind == Kind::Remote && name.ends_with("/HEAD")) {
-            history.branches.push(label.clone());
+        if kind == Kind::Local && name == history.branch {
+            history.remote_upstream = Upstream::parse(fields);
+        }
+        if label.is_branch() {
+            history.branches.push(Branch {
+                label: label.clone(),
+                id: target.to_owned(),
+            });
         }
         labels.entry(target.to_owned()).or_default().push(label);
     }
