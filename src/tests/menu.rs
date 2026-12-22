@@ -329,7 +329,8 @@ fn conflict_refreshes_the_worktree_and_preserves_both_versions() {
     assert!(app.notice.contains("git status"));
     assert_eq!(app.history.head, old);
     assert!(app.current().unwrap().is_worktree());
-    assert_eq!(app.history.changes, ["AA  new"]);
+    assert_eq!(app.history.changes.len(), 1);
+    assert_eq!(app.history.changes[0].summary(), "AA  new");
     assert_eq!(raw_git(dir, &["show", ":2:new"]), "local");
     assert_eq!(raw_git(dir, &["show", ":3:new"]), "change");
 }

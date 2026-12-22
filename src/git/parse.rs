@@ -1,4 +1,4 @@
-use super::{Branch, Commit, History, Kind, Label, Upstream, clean};
+use super::{Branch, Change, Commit, History, Kind, Label, Upstream, clean};
 use std::{collections::HashMap, io};
 
 fn is_oid(s: &str) -> bool {
@@ -14,7 +14,7 @@ pub(super) fn status(raw: &str) -> History {
         } else if let Some(name) = item.strip_prefix("# branch.head ") {
             history.branch = clean(name);
         } else if let Some(path) = item.strip_prefix("? ") {
-            history.changes.push(format!("??  {}", clean(path)));
+            history.changes.push(Change::new("??", path, None));
         } else {
             // porcelain v2 的重新命名項目多帶一個 NUL 分隔的舊路徑。
             let fields = match item.split(' ').next() {
@@ -26,14 +26,8 @@ pub(super) fn status(raw: &str) -> History {
             let mut parts = item.splitn(fields, ' ');
             let state = parts.nth(1).unwrap_or_default();
             let path = parts.last().unwrap_or_default();
-            let from = if fields == 10 {
-                format!("{} → ", clean(entries.next().unwrap_or_default()))
-            } else {
-                String::new()
-            };
-            history
-                .changes
-                .push(format!("{}  {from}{}", clean(state), clean(path)));
+            let from = if fields == 10 { entries.next() } else { None };
+            history.changes.push(Change::new(state, path, from));
         }
     }
     history
@@ -133,7 +127,9 @@ mod tests {
     #[test]
     fn status_rename_consumes_old_path_and_newline_is_safe() {
         let raw = "2 R. N... 100644 100644 100644 a b R100 新 檔\0舊 檔\0? f\ng\0";
-        assert_eq!(status(raw).changes, ["R.  舊 檔 → 新 檔", "??  f g"]);
+        let changes = status(raw).changes;
+        assert_eq!(changes[0].summary(), "R.  舊 檔 → 新 檔");
+        assert_eq!(changes[1].summary(), "??  f g");
     }
 
     #[test]

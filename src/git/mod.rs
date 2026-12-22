@@ -1,8 +1,10 @@
 mod branches;
+mod changes;
 mod parse;
 mod sync;
 
 pub use branches::Checkout;
+pub use changes::Change;
 use std::{
     collections::HashMap,
     io::{self, Read},
@@ -12,6 +14,8 @@ use std::{
 pub use sync::{Direction, Transfer, Upstream};
 
 const MAX_DIFF_BYTES: u64 = 1024 * 1024;
+// 所有檢視都只需要純文字，避免呼叫專案設定的外部差異及轉檔程式。
+const DIFF_OPTIONS: [&str; 3] = ["--no-color", "--no-ext-diff", "--no-textconv"];
 const LOG_FORMAT: &str = "--format=%H%x00%P%x00%as%x00%an%x00%s";
 const REF_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
 
@@ -74,7 +78,7 @@ pub struct History {
     pub branch: String,
     pub head: Option<String>,
     pub remote_upstream: Option<Upstream>,
-    pub changes: Vec<String>,
+    pub changes: Vec<Change>,
     pub branches: Vec<Branch>,
     remotes: Vec<String>,
     pub has_more: bool,
@@ -271,7 +275,7 @@ impl Repository {
         let mut lines = Vec::new();
         let mut cmd = self.git();
         if commit.is_worktree() {
-            lines.extend(history.changes.iter().cloned());
+            lines.extend(history.changes.iter().map(Change::summary));
             lines.push(String::new());
             cmd.arg("diff");
             if history.head.is_some() {
@@ -293,25 +297,15 @@ impl Repository {
                 &commit.id,
             ]);
         }
+        cmd.args(DIFF_OPTIONS).args(["--stat", "--patch", "--"]);
         append_patch(cmd, &mut lines)?;
         Ok(lines)
     }
 }
 
 fn append_patch(mut cmd: Command, lines: &mut Vec<String>) -> io::Result<()> {
-    // 避免大型 patch 耗盡記憶體，也不執行 repo 設定的外部 diff 程式。
-    let mut child = cmd
-        .args([
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--stat",
-            "--patch",
-            "--",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    // 避免大型 patch 耗盡記憶體。
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut bytes = Vec::new();
     let read = child
         .stdout
@@ -320,6 +314,7 @@ fn append_patch(mut cmd: Command, lines: &mut Vec<String>) -> io::Result<()> {
         .take(MAX_DIFF_BYTES + 1)
         .read_to_end(&mut bytes);
     let truncated = bytes.len() as u64 > MAX_DIFF_BYTES;
+    bytes.truncate(MAX_DIFF_BYTES as usize);
     if truncated || read.is_err() {
         let _ = child.kill();
     }

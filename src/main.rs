@@ -29,7 +29,7 @@ const USAGE: &str = "githao  ·  互動式 Git 分支圖
   githao -V, --version        版本資訊
   githao -h, --help           這份說明
 
-  ↑↓ 選擇  Enter 詳情  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開";
+  ↑↓ 選擇  Enter 展開  d 整筆差異  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開";
 
 #[derive(Default)]
 struct Options {

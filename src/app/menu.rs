@@ -111,7 +111,7 @@ impl App {
         };
         self.mode = Mode::Browse;
         match action {
-            Action::Details => self.open_details()?,
+            Action::Details => self.expand()?,
             Action::Filter(branch) => self.filter_branch(branch)?,
             Action::Merge(source) => self.mode = Mode::ConfirmMerge(source),
             Action::Switch(target) => self.switch_branch(target),

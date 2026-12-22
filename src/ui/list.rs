@@ -90,6 +90,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, w: u16) {
     let focus = app.graph.rows.get(app.selected).map_or(0, |r| r.column * 2);
     app.view.graph_start = (focus + 2).saturating_sub(graph_width).next_multiple_of(2);
     app.view.graph_width = graph_width;
+    changes::layout(app, w, f.area().height - HEADER - FOOTER);
     let cols = Columns::new(w, graph_width as u16 + 2);
     cols.heading(f, w);
     if app.history.commits.is_empty() {
@@ -101,10 +102,13 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, w: u16) {
         .commits
         .iter()
         .enumerate()
-        .skip(app.first)
+        .skip(app.view.first_commit)
         .take(app.view.count)
     {
-        let y = HEADER + ((row - app.first) as u16) * 2;
+        let mut y = HEADER + ((row - app.view.first_commit) as u16) * 2;
+        if row > app.selected {
+            y += app.view.expansion.height;
+        }
         let track = &app.graph.rows[row];
         let lane = LANES[track.node[track.column * 2].lane % LANES.len()];
         if app.selected == row {
@@ -114,6 +118,12 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, w: u16) {
         }
         plot(f, y, &track.node, &app.view);
         plot(f, y + 1, &track.link, &app.view);
+        if row == app.selected && !app.view.expansion.is_empty() {
+            let continuation = track.continuation();
+            for y in app.view.expansion.rows() {
+                plot(f, y.y, &continuation, &app.view);
+            }
+        }
         summary(
             f,
             y,

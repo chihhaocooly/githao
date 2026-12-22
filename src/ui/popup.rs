@@ -5,23 +5,28 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph},
 };
 
-pub(super) fn details(
-    f: &mut Frame,
-    r: Rect,
-    lines: &[String],
-    scroll: &mut usize,
-    offset: usize,
-) -> usize {
+pub(super) fn details(f: &mut Frame, r: Rect, title: &str, patch: &mut crate::app::Patch) {
+    let crate::app::Patch {
+        lines,
+        scroll,
+        offset,
+    } = patch;
     let count = r.height.saturating_sub(1) as usize;
     *scroll = (*scroll).min(lines.len().saturating_sub(count));
-    fill(f, Rect::new(0, r.y, r.width, 1), RAISED);
+    fill(f, Rect::new(r.x, r.y, r.width, 1), RAISED);
     let counter = format!(
-        " 變更詳情   {}–{} / {}",
+        "{}–{} / {}",
         (*scroll + 1).min(lines.len()),
         (*scroll + count).min(lines.len()),
         lines.len()
     );
-    put(f, 0, r.y, r.width, &counter, bold(BLUE));
+    let mut room = r.width - 5;
+    if room > width(&counter) + 22 {
+        room -= width(&counter) + 2;
+        put(f, r.x + room + 3, r.y, width(&counter), &counter, ink(DIM));
+    }
+    put(f, r.x + 1, r.y, room, &clip(title, room), bold(BLUE));
+    put(f, r.right() - 3, r.y, 3, " × ", bold(DIM));
     let window = lines
         .iter()
         .skip(*scroll)
@@ -44,9 +49,8 @@ pub(super) fn details(
             Line::styled(s.as_str(), ink(color))
         })
         .collect::<Vec<_>>();
-    let content = Rect::new(1, r.y + 1, r.width - 2, count as u16);
-    f.render_widget(Paragraph::new(window).scroll((0, offset as u16)), content);
-    count
+    let content = Rect::new(r.x + 1, r.y + 1, r.width - 2, count as u16);
+    f.render_widget(Paragraph::new(window).scroll((0, *offset)), content);
 }
 
 pub(super) fn dialog(f: &mut Frame, area: Rect, title: &str, w: u16, h: u16) -> Rect {
@@ -123,7 +127,8 @@ pub(super) fn branches(f: &mut Frame, area: Rect, pos: usize, history: &History,
 pub(super) fn help(f: &mut Frame, area: Rect) {
     let shortcuts = [
         ("↑↓  j k", "選取提交"),
-        ("Enter", "檢視變更與差異"),
+        ("Enter", "展開提交、查看所選檔案差異"),
+        ("d", "查看整筆提交的差異"),
         ("右鍵  m", "切換、合併、Pull、Push"),
         ("/  n N", "搜尋、下筆、上筆"),
         ("b  a", "分支篩選、全部"),

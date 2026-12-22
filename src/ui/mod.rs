@@ -1,3 +1,4 @@
+mod changes;
 mod list;
 mod menu;
 mod popup;
@@ -97,32 +98,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         return;
     }
     header(f, app, w);
-    let available = h - HEADER - FOOTER;
-    let detail = matches!(app.mode, Mode::Detail { .. });
-    let count = if detail {
-        (available / 5).max(1)
-    } else {
-        available / 2
-    };
-    app.view.top = HEADER;
-    app.view.count = count as usize;
-    app.first = visible_start(
-        app.first,
-        app.selected,
-        app.view.count,
-        app.history.commits.len(),
-    );
     list::draw(f, app, w);
-    if let Mode::Detail {
-        lines,
-        scroll,
-        offset,
-    } = &mut app.mode
-    {
-        let top = HEADER + count * 2;
-        let rect = Rect::new(0, top, w, h - FOOTER - top);
-        app.view.detail_count = popup::details(f, rect, lines, scroll, *offset);
-    }
+    changes::draw(f, app);
     footer(f, app, w, h);
     match &mut app.mode {
         Mode::Branches(pos) => popup::branches(f, area, *pos, &app.history, &mut app.view),
@@ -202,6 +179,10 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
         }
     } else if !app.notice.is_empty() {
         (app.notice.clone(), GOLD)
+    } else if let Mode::Expanded(panel) = &app.mode
+        && let Some(file) = panel.files.get(panel.cursor)
+    {
+        (file.summary(), DIM)
     } else if let Some(c) = app.current() {
         if c.is_worktree() {
             ("工作目錄  ·  Enter 查看變更檔案".into(), GOLD)
@@ -229,19 +210,26 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
         ink(color),
     );
     let actions = match app.mode {
-        Mode::Browse if w < 50 => "↑↓ Enter 詳情 m 選單 / ? q",
-        Mode::Browse if w < 74 => "↑↓ 移動  Enter 詳情  右鍵/m 選單  / 搜尋  ?  q",
+        Mode::Browse if w < 50 => "↑↓ Enter 展開 m 選單 / ? q",
+        Mode::Browse if w < 74 => "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  ?  q",
         Mode::Browse if app.history.has_more => {
-            "↑↓ 移動  Enter 詳情  右鍵/m 選單  / 搜尋  l 載入更多  r 更新  ?  q 離開"
+            "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  l 載入更多  r 更新  ?  q 離開"
         }
-        Mode::Browse => "↑↓ 移動  Enter 詳情  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開",
+        Mode::Browse => "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開",
         Mode::Search => "Enter 確認  Esc 取消  n/N 上下筆",
         Mode::Branches(_) => "右鍵/m 選單  Enter 篩選  Esc 取消",
         Mode::Menu(_) => "↑↓ 選擇  Enter 執行  Esc 取消",
         Mode::ConfirmMerge(_) => "Esc 取消合併",
         Mode::ConfirmPush(_) => "Esc 取消推送",
         Mode::Syncing(_) => "Git 傳輸中，請稍候",
-        Mode::Detail { .. } => "Esc 返回  ↑↓ 捲動  ←→ 水平捲動  PgUp/PgDn 翻頁",
+        Mode::Expanded(ref panel) if panel.patch.is_none() => {
+            if w < 50 {
+                "↑↓ 選檔 Enter 差異 Esc 收合"
+            } else {
+                "↑↓ 選檔  Enter 查看差異  d 整筆差異  Esc 收合"
+            }
+        }
+        Mode::Expanded(_) | Mode::Detail(_) => "Esc 返回  ↑↓ 捲動  ←→ 水平捲動  PgUp/PgDn 翻頁",
         Mode::Help => "按任意鍵關閉說明",
     };
     put(f, 1, y + 1, w, actions, ink(TEXT));

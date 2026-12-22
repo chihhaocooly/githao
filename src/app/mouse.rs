@@ -15,8 +15,20 @@ impl App {
     pub fn mouse(&mut self, event: MouseEvent) -> io::Result<()> {
         let pos = Position::new(event.column, event.row);
         match event.kind {
-            Mouse::ScrollUp => self.key(KeyEvent::from(K::Up))?,
-            Mouse::ScrollDown => self.key(KeyEvent::from(K::Down))?,
+            Mouse::ScrollUp | Mouse::ScrollDown => {
+                let key = if event.kind == Mouse::ScrollUp {
+                    K::Up
+                } else {
+                    K::Down
+                };
+                if matches!(self.mode, Mode::Expanded(_)) && !self.view.diff.contains(pos) {
+                    if self.view.expansion.contains(pos) {
+                        return self.move_file(key);
+                    }
+                    self.mode = Mode::Browse;
+                }
+                self.key(KeyEvent::from(key))?;
+            }
             Mouse::Moved => {
                 if let Mode::Menu(menu) = &mut self.mode
                     && let Some(index) = self.view.popup_index(pos)
@@ -49,14 +61,29 @@ impl App {
                 Some(i) => self.branch_menu(i, Some(pos)),
                 None => self.mode = Mode::Browse,
             },
-            Mode::Browse if is_left && pos.y == 1 => {
+            Mode::Browse | Mode::Expanded(_) if is_left && pos.y == 1 => {
                 self.browse(K::Char(if pos.x >= self.view.remote_x {
                     'R'
                 } else {
                     'b'
                 }))?;
             }
-            Mode::Browse | Mode::Detail { .. } => self.click_commit(pos, is_left)?,
+            Mode::Expanded(_) | Mode::Detail(_) if self.view.diff.contains(pos) => {
+                if is_left && close_hit(self.view.diff, pos) {
+                    self.key(KeyEvent::from(K::Esc))?;
+                }
+            }
+            Mode::Expanded(ref panel) if self.view.expansion.contains(pos) => {
+                if is_left && self.view.files.contains(pos) {
+                    let index = panel.first + usize::from(pos.y - self.view.files.y);
+                    self.open_file(index)?;
+                } else if is_left && close_hit(self.view.expansion, pos) {
+                    self.mode = Mode::Browse;
+                }
+            }
+            Mode::Browse | Mode::Expanded(_) | Mode::Detail(_) => {
+                self.click_commit(pos, is_left)?
+            }
             Mode::Help => self.mode = Mode::Browse,
             Mode::Search | Mode::Syncing(_) => {}
         }
@@ -67,18 +94,30 @@ impl App {
         let Some(offset) = pos.y.checked_sub(self.view.top) else {
             return Ok(());
         };
-        let row = usize::from(offset / 2);
-        let index = self.first + row;
+        // 展開區會把後面的提交往下推，點選與右鍵選單都要扣掉這段高度。
+        let extra = if pos.y >= self.view.expansion.bottom() {
+            self.view.expansion.height
+        } else {
+            0
+        };
+        let row = usize::from(offset.saturating_sub(extra) / 2);
+        let index = self.view.first_commit + row;
         if row >= self.view.count || index >= self.history.commits.len() {
             return Ok(());
         }
-        let open = self.selected == index || matches!(self.mode, Mode::Detail { .. });
+        let collapse = self.selected == index && matches!(self.mode, Mode::Expanded(_));
+        self.notice.clear();
         self.selected = index;
+        self.mode = Mode::Browse;
         if !is_left {
             self.commit_menu(Some(pos));
-        } else if open {
-            self.open_details()?;
+        } else if !collapse {
+            self.expand()?;
         }
         Ok(())
     }
+}
+
+fn close_hit(area: ratatui::layout::Rect, pos: Position) -> bool {
+    pos.y == area.y && pos.x >= area.right().saturating_sub(3)
 }

@@ -1,3 +1,4 @@
+mod changes;
 mod menu;
 
 use super::*;
@@ -131,7 +132,8 @@ fn empty_repo_and_untracked_filename() {
     assert!(matches!(app.mode, Mode::Browse));
     fs::write(path.join("空 白.txt"), "test").unwrap();
     key(&mut app, K::Char('r'));
-    assert_eq!(app.history.changes, ["??  空 白.txt"]);
+    assert_eq!(app.history.changes.len(), 1);
+    assert_eq!(app.history.changes[0].summary(), "??  空 白.txt");
     key(&mut app, K::Enter);
     assert!(screen(&mut app, 56, 16).contains("空 白.txt"));
 }
@@ -145,11 +147,11 @@ fn demo_real_git_actions_are_read_only() {
     assert_eq!(app.history.commits.len(), 4);
     assert!(app.history.has_more);
     assert!(app.current().unwrap().is_worktree());
-    key(&mut app, K::Enter);
-    let Mode::Detail { lines, .. } = &app.mode else {
+    key(&mut app, K::Char('d'));
+    let Mode::Detail(patch) = &app.mode else {
         panic!()
     };
-    assert!(lines.iter().any(|l| l == "+speed = 1.2"));
+    assert!(patch.lines.iter().any(|l| l == "+speed = 1.2"));
     key(&mut app, K::Esc);
     key(&mut app, K::Char('l'));
     key(&mut app, K::Char('l'));
@@ -163,11 +165,11 @@ fn demo_real_git_actions_are_read_only() {
     key(&mut app, K::Char('n'));
     assert_eq!(app.current().unwrap().summary, "完成雙語字幕");
     key(&mut app, K::Char('N'));
-    key(&mut app, K::Enter);
-    let Mode::Detail { lines, .. } = &app.mode else {
+    key(&mut app, K::Char('d'));
+    let Mode::Detail(patch) = &app.mode else {
         panic!()
     };
-    assert!(lines.iter().any(|l| l == "+Hello"));
+    assert!(patch.lines.iter().any(|l| l == "+Hello"));
     key(&mut app, K::Esc);
     key(&mut app, K::Char('b'));
     key(&mut app, K::Down);
@@ -206,8 +208,11 @@ fn narrow_wide_and_mouse_events() {
     };
     app.mouse(click(10, 5)).unwrap();
     assert_eq!(app.selected, 1);
+    assert!(matches!(app.mode, Mode::Expanded(_)));
+    assert!(screen(&mut app, 42, 16).contains("story.txt"));
     app.mouse(click(10, 5)).unwrap();
-    assert!(matches!(app.mode, Mode::Detail { .. }));
+    assert!(matches!(app.mode, Mode::Browse));
+    app.mouse(click(10, 5)).unwrap();
     for (w, h) in [(32, 10), (20, 10), (30, 3), (1, 1), (80, 23)] {
         screen(&mut app, w, h);
     }

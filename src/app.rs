@@ -1,3 +1,4 @@
+mod changes;
 mod menu;
 mod mouse;
 mod sync;
@@ -6,6 +7,7 @@ use crate::{
     git::{Branch, Commit, Filter, History, Label, Repository, Transfer},
     graph::Graph,
 };
+pub use changes::{Expansion, Patch};
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
 pub use menu::{Action, Menu};
 use ratatui::layout::Rect;
@@ -21,18 +23,18 @@ pub enum Mode {
     ConfirmPush(String),
     Syncing(Transfer),
     Help,
-    Detail {
-        lines: Vec<String>,
-        scroll: usize,
-        offset: usize,
-    },
+    Expanded(Expansion),
+    Detail(Patch),
 }
 
 #[derive(Default)]
 pub struct View {
     pub top: u16,
+    pub first_commit: usize,
     pub count: usize,
-    pub detail_count: usize,
+    pub expansion: Rect,
+    pub files: Rect,
+    pub diff: Rect,
     pub popup: Rect,
     pub popup_start: usize,
     pub labels: Vec<(Rect, usize)>,
@@ -126,18 +128,6 @@ impl App {
         self.notice = "已載入的歷史中找不到符合項目".into();
     }
 
-    fn open_details(&mut self) -> io::Result<()> {
-        if let Some(commit) = self.current() {
-            let lines = self.repo.details(&self.history, commit)?;
-            self.mode = Mode::Detail {
-                lines,
-                scroll: 0,
-                offset: 0,
-            };
-        }
-        Ok(())
-    }
-
     fn branch(&mut self, index: usize) -> io::Result<()> {
         let branch = index
             .checked_sub(1)
@@ -214,7 +204,8 @@ impl App {
             }
             K::Char('n') | K::Char('N') => self.search(key == K::Char('N'), false),
             K::Char('?') => self.mode = Mode::Help,
-            K::Enter | K::Right => self.open_details()?,
+            K::Enter | K::Right => self.expand()?,
+            K::Char('d') => self.open_details()?,
             _ => {}
         }
         Ok(())
@@ -260,23 +251,12 @@ impl App {
                 }
                 self.search(false, true);
             }
-            Mode::Detail {
-                lines,
-                scroll,
-                offset,
-            } => {
-                let page = self.view.detail_count.max(1);
-                if let Some(index) =
-                    navigate(key.code, *scroll, page, lines.len().saturating_sub(page))
-                {
-                    *scroll = index;
+            Mode::Expanded(_) => self.expanded_key(key.code)?,
+            Mode::Detail(patch) => {
+                if matches!(key.code, K::Esc | K::Char('q') | K::Enter) {
+                    self.mode = Mode::Browse;
                 } else {
-                    match key.code {
-                        K::Esc | K::Char('q') | K::Enter => self.mode = Mode::Browse,
-                        K::Left => *offset = offset.saturating_sub(8),
-                        K::Right => *offset = (*offset + 8).min(u16::MAX as usize),
-                        _ => {}
-                    }
+                    patch.scroll(key.code, self.view.diff);
                 }
             }
         }

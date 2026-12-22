@@ -15,6 +15,23 @@ pub struct Row {
     pub column: usize,
 }
 
+impl Row {
+    // 展開區只延長連到下一筆提交的線，已經匯入其他分支的線在交會處結束。
+    pub fn continuation(&self) -> Vec<Glyph> {
+        self.link
+            .iter()
+            .map(|g| Glyph {
+                mark: if matches!(g.mark, '│' | '├' | '┤' | '┬' | '┼' | '╭' | '╮') {
+                    '│'
+                } else {
+                    ' '
+                },
+                lane: g.lane,
+            })
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct Graph {
     pub rows: Vec<Row>,
