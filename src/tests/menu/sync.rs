@@ -23,15 +23,15 @@ fn tracked_project() -> (TempDir, TempDir) {
     (local, remote)
 }
 
-// 用獨立路徑模擬同事推送，讓本機追蹤 ref 保持在 Pull 之前的版本。
+// Git 2.56 起直接推送到已知網址也會更新本機追蹤分支，改由遠端取回提交來模擬同事推送。
 fn advance_remote(local: &Path, remote: &Path) {
     raw_git(
-        local,
+        remote,
         &[
-            "push",
+            "fetch",
             "-q",
-            remote.to_str().unwrap(),
-            "topic:refs/heads/feature/login",
+            local.to_str().unwrap(),
+            &format!("refs/heads/topic:{REMOTE_REF}"),
         ],
     );
 }
