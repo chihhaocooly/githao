@@ -97,6 +97,8 @@ fn no_switch_for_current_or_existing_local_counterpart_and_cancel_is_read_only()
         right_click_branch(&mut app, name);
         assert!(!screen(&mut app, 96, 29).contains("切換到"));
         key(&mut app, K::Esc);
+        assert!(matches!(app.mode, Mode::Branches(_)));
+        key(&mut app, K::Esc);
     }
     right_click_branch(&mut app, "topic");
     key(&mut app, K::Esc);

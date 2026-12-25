@@ -1,5 +1,5 @@
-use super::{Commit, DIFF_OPTIONS, History, Repository, append_patch, clean};
-use std::{ffi::OsString, io, process::Command};
+use super::{Commit, DIFF_OPTIONS, History, Repository, append_patch, clean, paths::os_path};
+use std::{collections::HashSet, ffi::OsString, io, path::Path, process::Command};
 
 #[derive(Clone, Debug)]
 pub struct Change {
@@ -10,13 +10,13 @@ pub struct Change {
 }
 
 impl Change {
-    pub(super) fn new(status: &str, path: &str, previous: Option<&str>) -> Self {
-        Self {
+    pub(super) fn new(status: &str, path: &[u8], previous: Option<&[u8]>) -> io::Result<Self> {
+        Ok(Self {
             status: clean(status),
             stat: None,
-            path: path.into(),
-            previous: previous.map(Into::into),
-        }
+            path: os_path(path)?,
+            previous: previous.map(os_path).transpose()?,
+        })
     }
 
     // 顯示時才清理控制字元，交給 Git 的路徑必須保留原始位元組。
@@ -38,8 +38,21 @@ impl Change {
 }
 
 impl Repository {
+    pub(super) fn worktree_base(&self, commit: &Commit) -> io::Result<String> {
+        if let Some(head) = commit.parents.first() {
+            return Ok(head.clone());
+        }
+        // 首次提交前用空樹與工作目錄比對，才能看到 git add 後的編輯。沒有 -w，不會寫入物件。
+        let tree = self.output(&["hash-object", "-t", "tree", "--stdin"])?;
+        let id = tree.trim_end();
+        if !super::parse::is_oid(id) {
+            return Err(io::Error::other("無法取得 Git 空樹識別碼"));
+        }
+        Ok(id.to_owned())
+    }
+
     // 清單與單檔差異使用相同比對範圍，避免路徑篩選改變合併提交的父節點。
-    fn comparison(&self, commit: &Commit) -> Command {
+    fn comparison(&self, commit: &Commit) -> io::Result<Command> {
         let mut cmd = self.git();
         for mode in [
             "GIT_LITERAL_PATHSPECS",
@@ -50,8 +63,7 @@ impl Repository {
             cmd.env_remove(mode);
         }
         if commit.is_worktree() {
-            cmd.arg("diff");
-            cmd.arg(commit.parents.first().map_or("--cached", String::as_str));
+            cmd.arg("diff").arg(self.worktree_base(commit)?);
         } else if let Some(parent) = commit.parents.first() {
             cmd.args(["diff", parent, &commit.id]);
         } else {
@@ -59,12 +71,13 @@ impl Repository {
         }
         cmd.args(DIFF_OPTIONS)
             .args(["--find-renames", "--no-relative"]);
-        cmd
+        Ok(cmd)
     }
 
     pub fn changed_files(&self, history: &History, commit: &Commit) -> io::Result<Vec<Change>> {
+        self.ensure_root()?;
         let output = self
-            .comparison(commit)
+            .comparison(commit)?
             .args(["--raw", "--numstat", "-z", "--"])
             .output()?;
         if !output.status.success() {
@@ -72,7 +85,7 @@ impl Repository {
         }
         let mut files = parse_changes(&output.stdout)?;
         if commit.is_worktree() {
-            files.extend(history.changes.iter().filter(|c| c.is_untracked()).cloned());
+            add_worktree_status(&mut files, &history.changes);
         }
         Ok(files)
     }
@@ -84,21 +97,28 @@ impl Repository {
         if file.stat.is_none() {
             return Ok(vec!["二進位檔案，無法顯示逐行差異".into()]);
         }
-        let mut cmd = self.comparison(commit);
+        self.ensure_root()?;
+        let mut cmd = self.comparison(commit)?;
         if file.previous.is_some() {
             // 改名時舊路徑可能成為新路徑的目錄，兩端都要保留。
             cmd.arg("--diff-filter=RC");
         }
         cmd.args(["--patch", "--"]);
-        for name in file.previous.iter().chain([&file.path]) {
+        let paths = file.previous.iter().chain([&file.path]);
+        for name in paths.clone() {
             let mut include = OsString::from(":(literal)");
             include.push(name);
             cmd.arg(include);
-        }
-        if file.previous.is_none() {
-            // 即使採用 literal，Git 仍會遞迴比對同名目錄。檔案換成目錄時要排除子路徑。
+
+            // Git 的 literal 仍會比對同名目錄。兩端都要排除子項，但須保留 a → a/sub 這類改名。
+            if paths
+                .clone()
+                .any(|other| other != name && Path::new(other).starts_with(name))
+            {
+                continue;
+            }
             let mut exclude = OsString::from(":(exclude,literal)");
-            exclude.push(&file.path);
+            exclude.push(name);
             exclude.push("/");
             cmd.arg(exclude);
         }
@@ -109,29 +129,48 @@ impl Repository {
             lines.drain(..start);
         }
         if lines.is_empty() {
-            lines.push("沒有可顯示的差異，請按 r 更新".into());
+            lines.push(if file.status == "U" {
+                "內容與 HEAD 相同，索引中的衝突尚未解決".into()
+            } else {
+                "沒有可顯示的差異，請按 r 更新".into()
+            });
         }
         Ok(lines)
     }
 }
 
-fn invalid() -> io::Error {
-    io::Error::other("無法解析 Git 檔案變更")
+fn add_worktree_status(files: &mut Vec<Change>, changes: &[Change]) {
+    // diff 只比較內容。即使工作目錄已採用 HEAD 的版本，索引仍可能保留未解衝突。
+    let mut conflicts: HashSet<_> = changes
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.status.as_str(),
+                "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU"
+            )
+        })
+        .map(|c| &c.path)
+        .collect();
+    for file in files.iter_mut() {
+        if conflicts.remove(&file.path) {
+            file.status = "U".into();
+        }
+    }
+    for change in changes {
+        if conflicts.contains(&change.path) {
+            files.push(Change {
+                status: "U".into(),
+                stat: Some((0, 0)),
+                ..change.clone()
+            });
+        } else if change.is_untracked() {
+            files.push(change.clone());
+        }
+    }
 }
 
-fn path(bytes: &[u8]) -> io::Result<OsString> {
-    if bytes.is_empty() {
-        return Err(invalid());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        Ok(OsString::from_vec(bytes.to_vec()))
-    }
-    #[cfg(not(unix))]
-    {
-        Ok(std::str::from_utf8(bytes).map_err(|_| invalid())?.into())
-    }
+fn invalid() -> io::Error {
+    io::Error::other("無法解析 Git 檔案變更")
 }
 
 // --raw 先列狀態，--numstat 再依相同順序列出增刪行數。-z 讓檔名內的換行、Tab 也能正確解析。
@@ -149,12 +188,12 @@ fn parse_changes(raw: &[u8]) -> io::Result<Vec<Change>> {
             return Err(invalid());
         }
         let previous = match status {
-            b'R' | b'C' => Some(path(fields.next().ok_or_else(invalid)?)?),
+            b'R' | b'C' => Some(os_path(fields.next().ok_or_else(invalid)?)?),
             _ => None,
         };
         files.push(Change {
             status: char::from(*status).to_string(),
-            path: path(fields.next().ok_or_else(invalid)?)?,
+            path: os_path(fields.next().ok_or_else(invalid)?)?,
             previous,
             stat: None,
         });
@@ -168,13 +207,13 @@ fn parse_changes(raw: &[u8]) -> io::Result<Vec<Change>> {
         let removed = columns.next().ok_or_else(invalid)?;
         let mut name = columns.next().ok_or_else(invalid)?;
         if name.is_empty() {
-            let old = path(fields.next().ok_or_else(invalid)?)?;
+            let old = os_path(fields.next().ok_or_else(invalid)?)?;
             if file.previous.as_ref() != Some(&old) {
                 return Err(invalid());
             }
             name = fields.next().ok_or_else(invalid)?;
         }
-        if path(name)? != file.path {
+        if os_path(name)? != file.path {
             return Err(invalid());
         }
         if (added, removed) != (b"-", b"-") {

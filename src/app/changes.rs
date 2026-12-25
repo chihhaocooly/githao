@@ -52,10 +52,10 @@ impl App {
 
     pub(super) fn open_details(&mut self) -> io::Result<()> {
         if let Some(commit) = self.current() {
-            self.mode = Mode::Detail(Patch {
+            self.open_layer(Mode::Detail(Patch {
                 lines: self.repo.details(&self.history, commit)?,
                 ..Default::default()
-            });
+            }));
         }
         Ok(())
     }
@@ -106,7 +106,7 @@ impl App {
         match key {
             K::Esc | K::Char('q') | K::Enter if panel.patch.is_some() => panel.patch = None,
             K::Esc | K::Char('q') | K::Left if panel.patch.is_none() => self.mode = Mode::Browse,
-            K::Char('d' | 'm' | 'r' | 'b' | 'a' | 'R' | '/' | '?') => self.browse(key)?,
+            K::Char('d' | 'm' | 'b' | 'a' | 'R' | '/' | '?') => self.browse(key)?,
             _ if let Some(patch) = &mut panel.patch => patch.scroll(key, self.view.diff),
             K::Enter | K::Right => {
                 let index = panel.cursor;

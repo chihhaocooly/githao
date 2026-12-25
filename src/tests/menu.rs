@@ -16,6 +16,7 @@ fn click(app: &mut App, button: MouseButton, column: u16, row: u16) {
 
 fn right_click_branch(app: &mut App, name: &str) {
     key(app, K::Char('b'));
+    assert!(matches!(app.mode, Mode::Branches(_)));
     screen(app, 96, 29);
     let index = app
         .history
@@ -273,6 +274,8 @@ fn cannot_merge_self_tag_worktree_or_into_detached_head() {
             .contains('○')
     );
     key(&mut app, K::Esc);
+    assert!(matches!(app.mode, Mode::Branches(_)));
+    key(&mut app, K::Esc);
     raw_git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
     raw_git(dir, &["symbolic-ref", "HEAD", "refs/remotes/origin/main"]);
     key(&mut app, K::Char('r'));
@@ -333,4 +336,13 @@ fn conflict_refreshes_the_worktree_and_preserves_both_versions() {
     assert_eq!(app.history.changes[0].summary(), "AA  new");
     assert_eq!(raw_git(dir, &["show", ":2:new"]), "local");
     assert_eq!(raw_git(dir, &["show", ":3:new"]), "change");
+    key(&mut app, K::Enter);
+    assert!(screen(&mut app, 90, 24).contains("衝突 new"));
+    raw_git(dir, &["checkout", "--ours", "--", "new"]);
+    key(&mut app, K::Char('r'));
+    key(&mut app, K::Enter);
+    assert!(screen(&mut app, 90, 24).contains("衝突 new"));
+    key(&mut app, K::Enter);
+    assert!(screen(&mut app, 90, 24).contains("尚未解決"));
+    assert_eq!(raw_git(dir, &["status", "--porcelain"]), "AA new\n");
 }

@@ -251,6 +251,8 @@ fn only_the_current_local_label_with_an_upstream_offers_sync() {
         let view = screen(&mut app, 96, 24);
         assert!(!view.contains("Pull") && !view.contains("Push"));
         key(&mut app, K::Esc);
+        assert!(matches!(app.mode, Mode::Branches(_)));
+        key(&mut app, K::Esc);
     }
     key(&mut app, K::End);
     key(&mut app, K::Char('m'));

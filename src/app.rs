@@ -1,6 +1,7 @@
 mod changes;
 mod menu;
 mod mouse;
+mod repositories;
 mod sync;
 
 use crate::{
@@ -11,18 +12,23 @@ pub use changes::{Expansion, Patch};
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
 pub use menu::{Action, Menu};
 use ratatui::layout::Rect;
+pub use repositories::RepoPicker;
 use std::io;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub enum Mode {
     Browse,
-    Search,
+    Search {
+        selected: usize,
+        first: usize,
+        query: String,
+    },
     Branches(usize),
     Menu(Menu),
     ConfirmMerge(Branch),
     ConfirmPush(String),
     Syncing(Transfer),
-    Help,
+    Help(usize),
     Expanded(Expansion),
     Detail(Patch),
 }
@@ -35,8 +41,10 @@ pub struct View {
     pub expansion: Rect,
     pub files: Rect,
     pub diff: Rect,
+    pub repo_button: Rect,
     pub popup: Rect,
     pub popup_start: usize,
+    pub help_last: usize,
     pub labels: Vec<(Rect, usize)>,
     pub confirm: Rect,
     pub graph_start: usize,
@@ -46,10 +54,13 @@ pub struct View {
 
 pub struct App {
     pub repo: Repository,
+    pub repos: Vec<Repository>,
+    pub repo_picker: Option<RepoPicker>,
     pub history: History,
     pub graph: Graph,
     pub filter: Filter,
     pub mode: Mode,
+    back_stack: Vec<Mode>,
     pub selected: usize,
     pub first: usize,
     pub query: String,
@@ -66,14 +77,21 @@ impl App {
             branch: None,
             limit,
         };
+        Self::load(repo, filter)
+    }
+
+    fn load(repo: Repository, filter: Filter) -> io::Result<Self> {
         let history = repo.history(&filter)?;
         Ok(Self {
             graph: Graph::build(&history.commits, history.head.as_deref()),
             history,
             repo,
+            repos: Vec::new(),
+            repo_picker: None,
             filter,
 
             mode: Mode::Browse,
+            back_stack: Vec::new(),
             selected: 0,
             first: 0,
             query: String::new(),
@@ -81,6 +99,23 @@ impl App {
             view: View::default(),
             quit: false,
         })
+    }
+
+    // 暫時檢視可逐層取消。選取其他提交、重新載入或執行操作後，舊面板就不再適用。
+    fn open_layer(&mut self, next: Mode) {
+        let previous = std::mem::replace(&mut self.mode, next);
+        if !matches!(previous, Mode::Browse) {
+            self.back_stack.push(previous);
+        }
+    }
+
+    fn back(&mut self) {
+        self.mode = self.back_stack.pop().unwrap_or(Mode::Browse);
+    }
+
+    fn reset_view(&mut self) {
+        self.back_stack.clear();
+        self.mode = Mode::Browse;
     }
 
     pub fn current(&self) -> Option<&Commit> {
@@ -102,7 +137,7 @@ impl App {
         self.graph = Graph::build(&history.commits, history.head.as_deref());
         self.history = history;
         self.filter = filter;
-        self.mode = Mode::Browse;
+        self.reset_view();
         self.notice = "已更新".into();
         Ok(())
     }
@@ -126,6 +161,35 @@ impl App {
             }
         }
         self.notice = "已載入的歷史中找不到符合項目".into();
+    }
+
+    fn search_key(&mut self, key: K) {
+        let Mode::Search {
+            selected,
+            first,
+            query,
+        } = &mut self.mode
+        else {
+            return;
+        };
+        match key {
+            K::Char(c) if !c.is_control() && self.query.len() < 256 => self.query.push(c),
+            K::Backspace => {
+                if let Some((idx, _)) = self.query.grapheme_indices(true).next_back() {
+                    self.query.truncate(idx);
+                }
+            }
+            K::Esc => {
+                self.query = std::mem::take(query);
+                self.selected = *selected;
+                self.first = *first;
+                self.back();
+                return;
+            }
+            K::Enter => self.reset_view(),
+            _ => {}
+        }
+        self.search(false, true);
     }
 
     fn branch(&mut self, index: usize) -> io::Result<()> {
@@ -152,7 +216,7 @@ impl App {
         match key {
             K::Enter => self.branch(cursor)?,
             K::Char('m') => self.branch_menu(cursor, None),
-            K::Esc | K::Char('q' | 'b') => self.mode = Mode::Browse,
+            K::Esc | K::Char('q' | 'b') => self.back(),
             _ => {}
         }
         Ok(())
@@ -187,7 +251,7 @@ impl App {
                     .branches
                     .iter()
                     .position(|b| Some(&b.label) == self.filter.branch.as_ref());
-                self.mode = Mode::Branches(i.map_or(0, |n| n + 1));
+                self.open_layer(Mode::Branches(i.map_or(0, |n| n + 1)));
             }
             K::Char('a') => self.branch(0)?,
             K::Char('m') => self.commit_menu(None),
@@ -199,11 +263,15 @@ impl App {
                 })?;
             }
             K::Char('/') => {
-                self.mode = Mode::Search;
-                self.query.clear();
+                let query = std::mem::take(&mut self.query);
+                self.open_layer(Mode::Search {
+                    selected: self.selected,
+                    first: self.first,
+                    query,
+                });
             }
             K::Char('n') | K::Char('N') => self.search(key == K::Char('N'), false),
-            K::Char('?') => self.mode = Mode::Help,
+            K::Char('?') => self.open_layer(Mode::Help(0)),
             K::Enter | K::Right => self.expand()?,
             K::Char('d') => self.open_details()?,
             _ => {}
@@ -220,9 +288,23 @@ impl App {
             return Ok(());
         }
         self.notice.clear();
+        if self.repo_picker.is_some() {
+            return self.repo_key(key.code);
+        }
+        if key.code == K::Char('p') && self.can_pick_repo() {
+            self.open_repo_picker();
+            return Ok(());
+        }
         match &mut self.mode {
             Mode::Browse => self.browse(key.code)?,
-            Mode::Help => self.mode = Mode::Browse,
+            Mode::Help(first) => {
+                let page = usize::from(self.view.popup.height);
+                if let Some(i) = navigate(key.code, *first, page, self.view.help_last) {
+                    *first = i;
+                } else {
+                    self.back();
+                }
+            }
             Mode::Menu(_) => self.menu_key(key.code)?,
             Mode::Syncing(_) => {}
             Mode::ConfirmMerge(_) | Mode::ConfirmPush(_) => match key.code {
@@ -234,27 +316,14 @@ impl App {
                 let cursor = *cursor;
                 self.branch_key(key.code, cursor)?;
             }
-            Mode::Search => {
-                match key.code {
-                    K::Char(c) if !c.is_control() && self.query.len() < 256 => self.query.push(c),
-                    K::Backspace => {
-                        if let Some((idx, _)) = self.query.grapheme_indices(true).next_back() {
-                            self.query.truncate(idx)
-                        }
-                    }
-                    K::Esc => {
-                        self.query.clear();
-                        self.mode = Mode::Browse;
-                    }
-                    K::Enter => self.mode = Mode::Browse,
-                    _ => {}
-                }
-                self.search(false, true);
+            Mode::Search { .. } => self.search_key(key.code),
+            Mode::Expanded(_) | Mode::Detail(_) if matches!(key.code, K::Char('l' | 'r')) => {
+                self.browse(key.code)?;
             }
             Mode::Expanded(_) => self.expanded_key(key.code)?,
             Mode::Detail(patch) => {
                 if matches!(key.code, K::Esc | K::Char('q') | K::Enter) {
-                    self.mode = Mode::Browse;
+                    self.back();
                 } else {
                     patch.scroll(key.code, self.view.diff);
                 }

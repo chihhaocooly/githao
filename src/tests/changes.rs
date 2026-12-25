@@ -1,19 +1,5 @@
 use super::*;
 
-fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
-    app.mouse(MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: KeyModifiers::NONE,
-    })
-    .unwrap();
-}
-
-fn click(app: &mut App, column: u16, row: u16) {
-    mouse(app, MouseEventKind::Down(MouseButton::Left), column, row);
-}
-
 fn click_file(app: &mut App, row: u16) {
     let area = app.view.files;
     assert!(row < area.height);
@@ -303,4 +289,90 @@ fn empty_commit_and_unborn_worktree_do_not_open_an_unrelated_diff() {
     assert!(screen(&mut app, 80, 24).contains("沒有檔案變更"));
     key(&mut app, K::Enter);
     assert!(expanded(&app).patch.is_none());
+}
+
+#[test]
+fn rename_diff_excludes_other_renames_under_the_same_paths() {
+    let tmp = repo();
+    let dir = tmp.path();
+    fs::write(dir.join("a"), "first\n").unwrap();
+    fs::create_dir(dir.join("b")).unwrap();
+    fs::write(dir.join("b/child"), "second\n").unwrap();
+    fs::write(dir.join("nested"), "third\n").unwrap();
+    save(dir);
+    fs::rename(dir.join("a"), dir.join("swap")).unwrap();
+    fs::rename(dir.join("b"), dir.join("a")).unwrap();
+    fs::rename(dir.join("swap"), dir.join("b")).unwrap();
+    fs::rename(dir.join("nested"), dir.join("swap")).unwrap();
+    fs::create_dir(dir.join("nested")).unwrap();
+    fs::rename(dir.join("swap"), dir.join("nested/new")).unwrap();
+    save(dir);
+
+    let mut app = App::new(Repository::demo(&tmp), 10).unwrap();
+    key(&mut app, K::Enter);
+    let files = &expanded(&app).files;
+    assert_eq!(files.len(), 3);
+    for file in files {
+        let lines = app.repo.file_diff(app.current().unwrap(), file).unwrap();
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("rename to ")).count(),
+            1,
+            "{lines:?}"
+        );
+        let destination = file.name().split_once(" → ").unwrap().1.to_owned();
+        assert!(lines.contains(&format!("rename to {destination}")));
+    }
+}
+
+#[test]
+fn unborn_branch_diffs_include_edits_after_staging() {
+    let tmp = repo();
+    let dir = tmp.path();
+    fs::write(dir.join("tracked"), "staged\n").unwrap();
+    raw_git(dir, &["add", "tracked"]);
+    fs::write(dir.join("tracked"), "latest\nsecond\n").unwrap();
+    fs::write(dir.join("private"), "untracked contents\n").unwrap();
+    let mut app = App::new(Repository::open(dir).unwrap(), 10).unwrap();
+    key(&mut app, K::Enter);
+    assert_eq!(expanded(&app).files[0].stat, Some((2, 0)));
+    key(&mut app, K::Enter);
+    assert!(screen(&mut app, 90, 30).contains("+latest"));
+    key(&mut app, K::Char('d'));
+    let detail = screen(&mut app, 90, 30);
+    assert!(detail.contains("+second") && !detail.contains("untracked contents"));
+    assert_eq!(raw_git(dir, &["show", ":tracked"]), "staged\n");
+}
+
+#[test]
+fn nested_views_return_to_the_previous_patch_without_keeping_stale_data() {
+    let tmp = demo::create().unwrap();
+    let mut app = App::new(Repository::demo(&tmp), 20).unwrap();
+    for c in "/合併旁白".chars() {
+        key(&mut app, K::Char(c));
+    }
+    key(&mut app, K::Enter);
+    key(&mut app, K::Enter);
+    key(&mut app, K::Down);
+    key(&mut app, K::Enter);
+    key(&mut app, K::Right);
+    let original = screen(&mut app, 80, 19);
+    assert!(original.contains("差異  voice.toml"));
+    for action in ["?", "b", "m", "d", "/main"] {
+        for c in action.chars() {
+            key(&mut app, K::Char(c));
+        }
+        screen(&mut app, 80, 19);
+        key(&mut app, K::Esc);
+        assert_eq!(screen(&mut app, 80, 19), original, "{action}");
+    }
+    key(&mut app, K::Char('b'));
+    key(&mut app, K::Down);
+    key(&mut app, K::Char('m'));
+    key(&mut app, K::Esc);
+    assert!(matches!(app.mode, Mode::Branches(1)));
+    key(&mut app, K::Enter);
+    assert!(matches!(app.mode, Mode::Browse));
+    key(&mut app, K::Char('?'));
+    key(&mut app, K::Esc);
+    assert!(matches!(app.mode, Mode::Browse));
 }

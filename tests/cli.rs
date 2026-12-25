@@ -32,6 +32,43 @@ fn rejects_ambiguous_or_invalid_options() {
 }
 
 #[test]
+fn parent_directory_uses_the_first_project_for_plain_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let empty = binary().current_dir(root).output().unwrap();
+    assert!(!empty.status.success());
+    assert!(
+        String::from_utf8(empty.stderr)
+            .unwrap()
+            .contains("父資料夾")
+    );
+
+    for name in ["beta", "alpha"] {
+        let dir = root.join(name);
+        let init = Command::new("git")
+            .args(["init", "-q", "--template=", "-b", "main"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        std::fs::write(dir.join("untracked"), "").unwrap();
+        if name == "beta" {
+            std::fs::write(dir.join("extra"), "").unwrap();
+        }
+    }
+    for output in [
+        binary().current_dir(root).output().unwrap(),
+        binary().arg(root).arg("--print").output().unwrap(),
+        binary().arg("-C").arg(root).output().unwrap(),
+    ] {
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("尚未提交的變更（1）") && !text.contains("（2）"));
+        assert!(!text.contains('\x1b'));
+    }
+}
+
+#[test]
 fn demo_ignores_external_git_config_after_setup() {
     let output = binary()
         .env("GIT_CONFIG_COUNT", "1")

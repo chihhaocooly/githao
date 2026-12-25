@@ -20,7 +20,7 @@ const DEFAULT_LIMIT: usize = 500;
 const TRANSFER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const USAGE: &str = "githao  ·  互動式 Git 分支圖
 
-  githao [路徑]               開啟指定專案，預設為目前目錄
+  githao [路徑]               開啟專案或掃描父資料夾下一層的專案，預設為目前目錄
   githao -C <路徑>            指定另一個工作目錄
   githao --demo               在暫存目錄試玩多分支範例
   githao --color              在互動介面強制使用彩色，覆寫 NO_COLOR
@@ -29,7 +29,7 @@ const USAGE: &str = "githao  ·  互動式 Git 分支圖
   githao -V, --version        版本資訊
   githao -h, --help           這份說明
 
-  ↑↓ 選擇  Enter 展開  d 整筆差異  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開";
+  ↑↓ 選擇  Enter 展開  d 整筆差異  右鍵/m 選單  / 搜尋  p 切換專案  b 分支  r 更新  ? 說明  q 離開";
 
 #[derive(Default)]
 struct Options {
@@ -147,11 +147,11 @@ fn interactive(mut app: App) -> io::Result<()> {
 fn run() -> io::Result<()> {
     let Some(opts) = parse()? else { return Ok(()) };
     let demo = opts.demo.then(demo::create).transpose()?;
-    let repo = match &demo {
-        Some(dir) => Repository::demo(dir),
-        None => Repository::open(&opts.dir.unwrap_or_else(|| PathBuf::from(".")))?,
+    let limit = opts.limit.unwrap_or(DEFAULT_LIMIT);
+    let app = match &demo {
+        Some(dir) => App::new(Repository::demo(dir), limit)?,
+        None => App::open(&opts.dir.unwrap_or_else(|| PathBuf::from(".")), limit)?,
     };
-    let app = App::new(repo, opts.limit.unwrap_or(DEFAULT_LIMIT))?;
     if opts.print || !io::stdout().is_terminal() || !io::stdin().is_terminal() {
         plain(&app)
     } else {

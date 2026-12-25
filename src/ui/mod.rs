@@ -35,6 +35,7 @@ const LANES: [Color; 7] = [
     Color::Rgb(255, 141, 101),
 ];
 const HEADER: u16 = 3;
+const REPO_X: u16 = 10;
 const FOOTER: u16 = 2;
 const MIN_WIDTH: u16 = 32;
 const MIN_HEIGHT: u16 = 10;
@@ -101,13 +102,17 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     list::draw(f, app, w);
     changes::draw(f, app);
     footer(f, app, w, h);
+    if let Some(picker) = &mut app.repo_picker {
+        popup::repositories(f, area, picker, &app.repos, &app.repo, &mut app.view);
+        return;
+    }
     match &mut app.mode {
         Mode::Branches(pos) => popup::branches(f, area, *pos, &app.history, &mut app.view),
         Mode::Menu(items) => menu::draw(f, area, items, &app.history.branch, &mut app.view),
         mode @ (Mode::ConfirmMerge(_) | Mode::ConfirmPush(_)) => {
             menu::confirm(f, area, mode, &app.history, &mut app.view)
         }
-        Mode::Help => popup::help(f, area),
+        Mode::Help(first) => popup::help(f, area, first, app.repos.len() > 1, &mut app.view),
         _ => {}
     }
 }
@@ -115,17 +120,23 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 fn header(f: &mut Frame, app: &mut App, w: u16) {
     fill(f, Rect::new(0, 0, w, 2), PANEL);
     put(f, 0, 0, 9, " githao ", bold(BG).bg(BLUE));
-    let scope = app.repo.name.as_str();
     let branch = clip(&app.history.branch, w / 3);
     let branch_x = w - width(&branch) - 3;
-    put(
-        f,
-        10,
-        0,
-        w,
-        &clip(scope, branch_x.saturating_sub(11)),
-        bold(TEXT),
-    );
+    let room = branch_x.saturating_sub(REPO_X + 1);
+    let arrow = if !app.can_pick_repo() {
+        ""
+    } else if app.repo_picker.is_some() {
+        " ▴"
+    } else {
+        " ▾"
+    };
+    let name = clip(&app.repo.name, room.saturating_sub(width(arrow)));
+    put(f, REPO_X, 0, room, &name, bold(TEXT));
+    if !arrow.is_empty() {
+        let end = REPO_X + width(&name);
+        put(f, end, 0, width(arrow), arrow, bold(BLUE));
+        app.view.repo_button = Rect::new(REPO_X, 0, width(&name) + width(arrow), 1);
+    }
     put(
         f,
         branch_x,
@@ -171,7 +182,7 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
     );
     let end = w.saturating_sub(width(&pos) + 1);
     put(f, end, y, w, &pos, ink(DIM));
-    let (status, color) = if matches!(app.mode, Mode::Search) {
+    let (status, color) = if matches!(app.mode, Mode::Search { .. }) {
         if app.notice.is_empty() {
             (format!("/ {}▏", app.query), BLUE)
         } else {
@@ -209,14 +220,38 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
         &clip(&status, end.saturating_sub(2)),
         ink(color),
     );
+    shortcuts(f, app, w, y + 1);
+}
+
+fn shortcuts(f: &mut Frame, app: &App, w: u16, y: u16) {
+    if app.repo_picker.is_some() {
+        put(f, 1, y, w, "↑↓ 選擇  Enter 切換  Esc 取消", ink(TEXT));
+        return;
+    }
+    let mut x = 1;
+    if matches!(app.mode, Mode::Browse) && app.can_pick_repo() {
+        let hint = "p 專案 ";
+        put(f, x, y, w, hint, bold(BLUE));
+        x += width(hint);
+    }
+    let room = w - x;
     let actions = match app.mode {
-        Mode::Browse if w < 50 => "↑↓ Enter 展開 m 選單 / ? q",
-        Mode::Browse if w < 74 => "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  ?  q",
-        Mode::Browse if app.history.has_more => {
-            "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  l 載入更多  r 更新  ?  q 離開"
+        Mode::Browse => {
+            let full = if app.history.has_more {
+                "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  l 載入更多  r 更新  ?  q 離開"
+            } else {
+                "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開"
+            };
+            [
+                full,
+                "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  ?  q",
+                "↑↓ Enter 展開 m 選單 / ? q",
+            ]
+            .into_iter()
+            .find(|hint| width(hint) <= room)
+            .unwrap_or("↑↓ Enter 展開  ?  q")
         }
-        Mode::Browse => "↑↓ 移動  Enter 展開  右鍵/m 選單  / 搜尋  b 分支  r 更新  ? 說明  q 離開",
-        Mode::Search => "Enter 確認  Esc 取消  n/N 上下筆",
+        Mode::Search { .. } => "Enter 確認  Esc 取消  n/N 上下筆",
         Mode::Branches(_) => "右鍵/m 選單  Enter 篩選  Esc 取消",
         Mode::Menu(_) => "↑↓ 選擇  Enter 執行  Esc 取消",
         Mode::ConfirmMerge(_) => "Esc 取消合併",
@@ -230,7 +265,7 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
             }
         }
         Mode::Expanded(_) | Mode::Detail(_) => "Esc 返回  ↑↓ 捲動  ←→ 水平捲動  PgUp/PgDn 翻頁",
-        Mode::Help => "按任意鍵關閉說明",
+        Mode::Help(_) => "↑↓ 捲動  Esc 關閉說明",
     };
-    put(f, 1, y + 1, w, actions, ink(TEXT));
+    put(f, x, y, room, actions, ink(TEXT));
 }

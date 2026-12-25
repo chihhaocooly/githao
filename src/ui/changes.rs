@@ -45,7 +45,7 @@ pub(super) fn layout(app: &mut App, w: u16, available: u16) {
         app.history.commits.len(),
     );
     // 上半部縮小時暫時移動圖表，關閉差異後回到原來的位置。
-    if !is_split {
+    if !matches!(app.mode, Mode::Expanded(_) | Mode::Detail(_)) {
         app.first = view.first_commit;
     }
     if panel_height > 0 {

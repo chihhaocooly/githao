@@ -1,5 +1,6 @@
 mod changes;
 mod menu;
+mod repositories;
 
 use super::*;
 use crate::{
@@ -86,6 +87,20 @@ fn hollow_circle_marks_head_even_on_a_side_lane() {
 
 fn key(app: &mut App, code: K) {
     app.key(KeyEvent::from(code)).unwrap();
+}
+
+fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+    app.mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+    .unwrap();
+}
+
+fn click(app: &mut App, column: u16, row: u16) {
+    mouse(app, MouseEventKind::Down(MouseButton::Left), column, row);
 }
 
 fn screen(app: &mut App, w: u16, h: u16) -> String {
@@ -223,4 +238,66 @@ fn narrow_wide_and_mouse_events() {
     key(&mut app, K::Esc);
     key(&mut app, K::Char('G'));
     assert!(screen(&mut app, 55, 13).contains("建立聲音日記專案"));
+}
+
+#[test]
+fn cancelling_search_restores_the_query_selection_and_viewport() {
+    let tmp = demo::create().unwrap();
+    let mut app = App::new(Repository::demo(&tmp), 50).unwrap();
+    for ch in "/旁白".chars() {
+        key(&mut app, K::Char(ch));
+    }
+    key(&mut app, K::Enter);
+    let before = screen(&mut app, 80, 10);
+    let selected = app.selected;
+    for ch in "/建立".chars() {
+        key(&mut app, K::Char(ch));
+    }
+    screen(&mut app, 80, 10);
+    assert_ne!(app.selected, selected);
+    key(&mut app, K::Esc);
+    assert_eq!(app.query, "旁白");
+    assert_eq!(screen(&mut app, 80, 10), before);
+    key(&mut app, K::Char('n'));
+    assert_ne!(app.selected, selected);
+}
+
+#[test]
+fn closing_panels_restores_the_graph_and_more_commits_can_load_from_each_view() {
+    let tmp = demo::create().unwrap();
+    let mut app = App::new(Repository::demo(&tmp), 2).unwrap();
+    key(&mut app, K::Down);
+    let initial = screen(&mut app, 80, 10);
+    for key_code in [K::Enter, K::Char('d')] {
+        key(&mut app, key_code);
+        screen(&mut app, 80, 10);
+        key(&mut app, K::Esc);
+        assert_eq!(screen(&mut app, 80, 10), initial);
+    }
+    for keys in [vec![K::Enter], vec![K::Enter, K::Enter], vec![K::Char('d')]] {
+        let previous_limit = app.filter.limit;
+        let selected = app.current().unwrap().id.clone();
+        for code in keys {
+            key(&mut app, code);
+            screen(&mut app, 80, 10);
+        }
+        key(&mut app, K::Char('l'));
+        assert_eq!(app.filter.limit, previous_limit * 2);
+        assert_eq!(app.current().unwrap().id, selected);
+    }
+}
+
+#[test]
+fn shortcut_help_scrolls_at_minimum_size_and_only_lists_available_actions() {
+    let tmp = demo::create().unwrap();
+    let mut app = App::new(Repository::demo(&tmp), 10).unwrap();
+    key(&mut app, K::Char('?'));
+    assert!(!screen(&mut app, 80, 24).contains("切換專案"));
+    screen(&mut app, 32, 10);
+    key(&mut app, K::End);
+    assert!(screen(&mut app, 32, 10).contains("返回或離開"));
+    key(&mut app, K::Home);
+    assert!(screen(&mut app, 32, 10).contains("選取提交"));
+    key(&mut app, K::Esc);
+    assert!(matches!(app.mode, Mode::Browse));
 }

@@ -1,6 +1,7 @@
 mod branches;
 mod changes;
 mod parse;
+mod paths;
 mod sync;
 
 pub use branches::Checkout;
@@ -8,7 +9,7 @@ pub use changes::Change;
 use std::{
     collections::HashMap,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
 };
 pub use sync::{Direction, Transfer, Upstream};
@@ -91,6 +92,7 @@ pub struct Filter {
     pub limit: usize,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct Repository {
     path: PathBuf,
     pub name: String,
@@ -153,7 +155,7 @@ impl Repository {
         cmd
     }
 
-    fn output(&self, args: &[&str]) -> io::Result<String> {
+    fn raw_output(&self, args: &[&str]) -> io::Result<Vec<u8>> {
         let out = self.git().args(args).output()?;
         if !out.status.success() {
             return Err(io::Error::other(format!(
@@ -161,37 +163,20 @@ impl Repository {
                 args[0]
             )));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(out.stdout)
     }
 
-    pub fn open(dir: &Path) -> io::Result<Self> {
-        let mut repo = Self {
-            path: dir.into(),
-            name: String::new(),
-            is_demo: false,
-        };
-        let root = repo
-            .output(&["rev-parse", "--show-toplevel"])
-            .map_err(|e| {
-                if e.kind() == io::ErrorKind::NotFound && dir.exists() {
-                    io::Error::other("找不到 Git，請確認 Git 已安裝")
-                } else {
-                    io::Error::other(
-                        "無法開啟 Git 工作目錄。請在專案內執行，或用 githao --demo 試跑",
-                    )
-                }
-            })?;
-        repo.path = PathBuf::from(root.strip_suffix('\n').unwrap_or(&root));
-        repo.name = clean(&repo.path.file_name().unwrap_or_default().to_string_lossy());
-        Ok(repo)
+    fn output(&self, args: &[&str]) -> io::Result<String> {
+        Ok(String::from_utf8_lossy(&self.raw_output(args)?).into_owned())
     }
 
     fn status(&self, untracked: &str) -> io::Result<History> {
-        let status = self.output(&["status", "--porcelain=v2", "-z", "--branch", untracked])?;
-        Ok(parse::status(&status))
+        let status = self.raw_output(&["status", "--porcelain=v2", "-z", "--branch", untracked])?;
+        parse::status(&status)
     }
 
     pub fn history(&self, filter: &Filter) -> io::Result<History> {
+        self.ensure_root()?;
         let mut history = self.status("--untracked-files=normal")?;
         let refs = self.output(&[
             "for-each-ref",
@@ -272,17 +257,13 @@ impl Repository {
     }
 
     pub fn details(&self, history: &History, commit: &Commit) -> io::Result<Vec<String>> {
+        self.ensure_root()?;
         let mut lines = Vec::new();
         let mut cmd = self.git();
         if commit.is_worktree() {
             lines.extend(history.changes.iter().map(Change::summary));
             lines.push(String::new());
-            cmd.arg("diff");
-            if history.head.is_some() {
-                cmd.arg("HEAD");
-            } else {
-                cmd.arg("--cached");
-            }
+            cmd.arg("diff").arg(self.worktree_base(commit)?);
         } else {
             lines.extend([
                 commit.id.clone(),

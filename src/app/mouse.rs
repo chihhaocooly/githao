@@ -21,7 +21,10 @@ impl App {
                 } else {
                     K::Down
                 };
-                if matches!(self.mode, Mode::Expanded(_)) && !self.view.diff.contains(pos) {
+                if self.repo_picker.is_none()
+                    && matches!(self.mode, Mode::Expanded(_))
+                    && !self.view.diff.contains(pos)
+                {
                     if self.view.expansion.contains(pos) {
                         return self.move_file(key);
                     }
@@ -30,10 +33,12 @@ impl App {
                 self.key(KeyEvent::from(key))?;
             }
             Mouse::Moved => {
-                if let Mode::Menu(menu) = &mut self.mode
-                    && let Some(index) = self.view.popup_index(pos)
-                {
-                    menu.cursor = index;
+                if let Some(index) = self.view.popup_index(pos) {
+                    if let Some(picker) = &mut self.repo_picker {
+                        picker.cursor = index;
+                    } else if let Mode::Menu(menu) = &mut self.mode {
+                        menu.cursor = index;
+                    }
                 }
             }
             Mouse::Down(button @ (Button::Left | Button::Right)) => self.click(button, pos)?,
@@ -44,10 +49,21 @@ impl App {
 
     fn click(&mut self, button: Button, pos: Position) -> io::Result<()> {
         let is_left = button == Button::Left;
+        if self.repo_picker.is_some() {
+            if is_left && let Some(index) = self.view.popup_index(pos) {
+                return self.select_repo(index);
+            }
+            self.repo_picker = None;
+            return Ok(());
+        }
+        if is_left && self.view.repo_button.contains(pos) && self.can_pick_repo() {
+            self.open_repo_picker();
+            return Ok(());
+        }
         match self.mode {
             Mode::Menu(_) => match self.view.popup_index(pos) {
                 Some(i) if is_left => self.menu_action(i)?,
-                _ => self.mode = Mode::Browse,
+                _ => self.back(),
             },
             Mode::ConfirmMerge(_) | Mode::ConfirmPush(_) => {
                 if is_left && self.view.confirm.contains(pos) {
@@ -59,7 +75,7 @@ impl App {
             Mode::Branches(_) => match self.view.popup_index(pos) {
                 Some(i) if is_left => self.branch(i)?,
                 Some(i) => self.branch_menu(i, Some(pos)),
-                None => self.mode = Mode::Browse,
+                None => self.back(),
             },
             Mode::Browse | Mode::Expanded(_) if is_left && pos.y == 1 => {
                 self.browse(K::Char(if pos.x >= self.view.remote_x {
@@ -84,8 +100,8 @@ impl App {
             Mode::Browse | Mode::Expanded(_) | Mode::Detail(_) => {
                 self.click_commit(pos, is_left)?
             }
-            Mode::Help => self.mode = Mode::Browse,
-            Mode::Search | Mode::Syncing(_) => {}
+            Mode::Help(_) => self.back(),
+            Mode::Search { .. } | Mode::Syncing(_) => {}
         }
         Ok(())
     }
@@ -108,7 +124,7 @@ impl App {
         let collapse = self.selected == index && matches!(self.mode, Mode::Expanded(_));
         self.notice.clear();
         self.selected = index;
-        self.mode = Mode::Browse;
+        self.reset_view();
         if !is_left {
             self.commit_menu(Some(pos));
         } else if !collapse {

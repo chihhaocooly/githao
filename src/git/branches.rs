@@ -68,8 +68,8 @@ impl History {
 impl Repository {
     pub(super) fn ensure_idle(&self) -> io::Result<PathBuf> {
         // 使用工作樹專屬的 Git 目錄，包含透過 git worktree 建立的專案。
-        let dir = self.output(&["rev-parse", "--absolute-git-dir"])?;
-        let dir = PathBuf::from(dir.trim_end_matches('\n'));
+        self.ensure_root()?;
+        let dir = self.git_path("--absolute-git-dir")?;
         for marker in IN_PROGRESS {
             if dir.join(marker).try_exists()? {
                 return Err(io::Error::other("請先完成進行中的 Git 操作"));

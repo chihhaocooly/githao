@@ -78,12 +78,12 @@ impl App {
         }
         items.push(Action::Refresh);
         self.notice.clear();
-        self.mode = Mode::Menu(Menu {
+        self.open_layer(Mode::Menu(Menu {
             anchor,
             items,
             cursor: 0,
             first: 0,
-        });
+        }));
     }
 
     pub(super) fn menu_key(&mut self, key: K) -> io::Result<()> {
@@ -97,7 +97,7 @@ impl App {
             let index = menu.cursor;
             self.menu_action(index)?;
         } else if matches!(key, K::Esc | K::Char('q' | 'm')) {
-            self.mode = Mode::Browse;
+            self.back();
         }
         Ok(())
     }
@@ -109,7 +109,7 @@ impl App {
         let Some(action) = menu.items.get(index).cloned() else {
             return Ok(());
         };
-        self.mode = Mode::Browse;
+        self.reset_view();
         match action {
             Action::Details => self.expand()?,
             Action::Filter(branch) => self.filter_branch(branch)?,

@@ -1,36 +1,43 @@
 use super::{Branch, Change, Commit, History, Kind, Label, Upstream, clean};
 use std::{collections::HashMap, io};
 
-fn is_oid(s: &str) -> bool {
+pub(super) fn is_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub(super) fn status(raw: &str) -> History {
+pub(super) fn status(raw: &[u8]) -> io::Result<History> {
     let mut history = History::default();
-    let mut entries = raw.split_terminator('\0');
+    let mut entries = raw.split(|&b| b == 0);
+    let invalid = || io::Error::other("Git 工作目錄狀態格式錯誤");
     while let Some(item) = entries.next() {
-        if let Some(id) = item.strip_prefix("# branch.oid ") {
+        if let Some(id) = item.strip_prefix(b"# branch.oid ") {
+            let id = std::str::from_utf8(id).map_err(|_| invalid())?;
             history.head = is_oid(id).then(|| id.to_string());
-        } else if let Some(name) = item.strip_prefix("# branch.head ") {
-            history.branch = clean(name);
-        } else if let Some(path) = item.strip_prefix("? ") {
-            history.changes.push(Change::new("??", path, None));
+        } else if let Some(name) = item.strip_prefix(b"# branch.head ") {
+            history.branch = clean(&String::from_utf8_lossy(name));
+        } else if let Some(path) = item.strip_prefix(b"? ") {
+            history.changes.push(Change::new("??", path, None)?);
         } else {
             // porcelain v2 的重新命名項目多帶一個 NUL 分隔的舊路徑。
-            let fields = match item.split(' ').next() {
-                Some("1") => 9,
-                Some("2") => 10,
-                Some("u") => 11,
+            let fields = match item.first() {
+                Some(b'1') => 9,
+                Some(b'2') => 10,
+                Some(b'u') => 11,
                 _ => continue,
             };
-            let mut parts = item.splitn(fields, ' ');
-            let state = parts.nth(1).unwrap_or_default();
-            let path = parts.last().unwrap_or_default();
-            let from = if fields == 10 { entries.next() } else { None };
-            history.changes.push(Change::new(state, path, from));
+            let mut parts = item.splitn(fields, |&b| b == b' ');
+            let state =
+                std::str::from_utf8(parts.nth(1).ok_or_else(invalid)?).map_err(|_| invalid())?;
+            let path = parts.last().ok_or_else(invalid)?;
+            let from = if fields == 10 {
+                Some(entries.next().ok_or_else(invalid)?)
+            } else {
+                None
+            };
+            history.changes.push(Change::new(state, path, from)?);
         }
     }
-    history
+    Ok(history)
 }
 
 pub(super) fn labels(
@@ -127,7 +134,7 @@ mod tests {
     #[test]
     fn status_rename_consumes_old_path_and_newline_is_safe() {
         let raw = "2 R. N... 100644 100644 100644 a b R100 新 檔\0舊 檔\0? f\ng\0";
-        let changes = status(raw).changes;
+        let changes = status(raw.as_bytes()).unwrap().changes;
         assert_eq!(changes[0].summary(), "R.  舊 檔 → 新 檔");
         assert_eq!(changes[1].summary(), "??  f g");
     }
