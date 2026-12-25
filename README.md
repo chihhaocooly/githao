@@ -4,6 +4,21 @@
 
 ![githao 示範專案中，右鍵選單可切換到 feature/voice，或建立 voice 並追蹤 origin/voice](docs/terminal.png)
 
+## 安裝
+
+Apple Silicon 和 Intel Mac 都可以用 [Homebrew](https://brew.sh/zh-tw/) 安裝。請先確認 `git --version` 可以執行。Homebrew 會依處理器選擇已編譯的版本，不需要安裝 Rust。
+
+```bash
+brew install chihhaocooly/tap/githao
+githao --demo --color
+```
+
+更新時執行 `brew update` 和 `brew upgrade chihhaocooly/tap/githao`。解除安裝用 `brew uninstall chihhaocooly/tap/githao`。
+
+也可以從 [GitHub Releases](https://github.com/chihhaocooly/githao/releases/latest) 下載 ZIP。Apple Silicon 請選 `arm64`，Intel 請選 `x86_64`。在只放有該 ZIP 和同版 `SHA256SUMS` 的資料夾執行 `shasum -a 256 --check --ignore-missing SHA256SUMS`，確認對應檔名顯示 `OK`，再解壓縮並執行 `./githao --demo --color`。這些檔案未經 Apple Developer ID 簽署與公證。
+
+若要直接從 GitHub 編譯最新版，請先安裝支援 Rust 2024 edition 的工具鏈，再執行 `cargo install --git https://github.com/chihhaocooly/githao.git --locked githao`。若曾用其他方式安裝，請用 `type -a githao` 確認目前執行的是哪一份。
+
 ## 第一次使用
 
 在終端機執行 `githao --demo --color`。示範模式會建立暫存 Git repo，包含 10 筆提交、兩個合併點、一個版本標籤和一份尚未提交的變更。示範用的 `origin` 也在本機暫存目錄內。`main` 領先 `origin/main` 一筆提交，可以離線試推。正常退出後會清除暫存目錄。
@@ -122,3 +137,16 @@ cargo build --release --locked
 ```
 
 若使用指向 `target/release/githao` 的符號連結，移動專案或執行 `cargo clean` 後需重建執行檔或更新連結。
+
+## 發佈新版
+
+先更新 `Cargo.toml` 的版本，執行 `cargo check` 同步 `Cargo.lock`，將兩個檔案一起提交到 `main`。確認 GitHub Actions 測試通過後，在同一筆提交加上版本標籤。以下用 `0.1.1` 示範，標籤註解會成為 Release 說明。
+
+```bash
+git tag -a v0.1.1 -m "填入本版更新內容"
+git push origin v0.1.1
+```
+
+[發佈流程](.github/workflows/release.yml) 只接受與執行檔版本一致的 `v主版號.次版號.修訂號`。兩種 Mac 都通過測試後，流程會發佈 ZIP 與 `SHA256SUMS`，下載公開檔案核對校驗碼，更新 [Homebrew Tap](https://github.com/chihhaocooly/homebrew-tap)，並在兩種 Mac 上透過 Homebrew 安裝與試跑。
+
+Tap 使用專屬的可寫入部署金鑰，私鑰保存在本專案的 Actions Secret `HOMEBREW_TAP_DEPLOY_KEY`。若 Release 已公開但 Tap 更新失敗，修正權限後在 GitHub Actions 重新執行失敗的工作即可。不要移動已發佈的標籤或替換壓縮檔。
