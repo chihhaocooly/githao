@@ -191,6 +191,7 @@ pub(super) fn help(f: &mut Frame, area: Rect, first: &mut usize, has_repos: bool
         ("g  G", "最上、最下"),
         ("PgUp/Dn", "上下翻頁"),
         ("←  →", "水平捲動差異"),
+        ("Ctrl+L", "重畫並恢復滑鼠"),
         ("Esc  q", "返回或離開"),
     ]);
     let block = dialog(f, area, "githao · 快捷鍵", 46, shortcuts.len() as u16 + 2);

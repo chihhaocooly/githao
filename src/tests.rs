@@ -291,8 +291,12 @@ fn closing_panels_restores_the_graph_and_more_commits_can_load_from_each_view() 
 fn shortcut_help_scrolls_at_minimum_size_and_only_lists_available_actions() {
     let tmp = demo::create().unwrap();
     let mut app = App::new(Repository::demo(&tmp), 10).unwrap();
+    assert!(screen(&mut app, 110, 56).contains("Ctrl+L 重畫"));
+    assert!(!screen(&mut app, 32, 10).contains("Ctrl+L"));
     key(&mut app, K::Char('?'));
-    assert!(!screen(&mut app, 80, 24).contains("切換專案"));
+    let help = screen(&mut app, 80, 24);
+    assert!(!help.contains("切換專案"));
+    assert!(help.contains("重畫並恢復滑鼠"));
     screen(&mut app, 32, 10);
     key(&mut app, K::End);
     assert!(screen(&mut app, 32, 10).contains("返回或離開"));

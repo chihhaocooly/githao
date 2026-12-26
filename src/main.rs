@@ -2,12 +2,9 @@ mod app;
 mod demo;
 mod git;
 mod graph;
+mod terminal;
 mod ui;
-use app::{App, Mode};
-use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
-    execute,
-};
+use app::App;
 use git::Repository;
 use std::{
     env,
@@ -17,7 +14,6 @@ use std::{
 };
 const MAX_LIMIT: usize = 100_000;
 const DEFAULT_LIMIT: usize = 500;
-const TRANSFER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const USAGE: &str = "githao  ·  互動式 Git 分支圖
 
   githao [路徑]               開啟專案或掃描父資料夾下一層的專案，預設為目前目錄
@@ -29,7 +25,7 @@ const USAGE: &str = "githao  ·  互動式 Git 分支圖
   githao -V, --version        版本資訊
   githao -h, --help           這份說明
 
-  ↑↓ 選擇  Enter 展開  d 整筆差異  右鍵/m 選單  / 搜尋  p 切換專案  b 分支  r 更新  ? 說明  q 離開";
+  ↑↓ 選擇  Enter 展開  d 整筆差異  右鍵/m 選單  / 搜尋  p 切換專案  b 分支  r 更新  Ctrl+L 重畫  ? 說明  q 離開";
 
 #[derive(Default)]
 struct Options {
@@ -114,36 +110,6 @@ fn plain(app: &App) -> io::Result<()> {
     Ok(())
 }
 
-struct Screen;
-impl Drop for Screen {
-    fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
-        ratatui::restore();
-    }
-}
-
-fn interactive(mut app: App) -> io::Result<()> {
-    let mut terminal = ratatui::init();
-    let _screen = Screen;
-    execute!(io::stdout(), EnableMouseCapture)?;
-    while !app.quit {
-        app.poll_transfer();
-        terminal.draw(|f| ui::draw(f, &mut app))?;
-        if matches!(app.mode, Mode::Syncing(_)) && !event::poll(TRANSFER_POLL_INTERVAL)? {
-            continue;
-        }
-        let action = match event::read()? {
-            Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
-            Event::Mouse(mouse) => app.mouse(mouse),
-            _ => Ok(()),
-        };
-        if let Err(error) = action {
-            app.notice = error.to_string();
-        }
-    }
-    Ok(())
-}
-
 fn run() -> io::Result<()> {
     let Some(opts) = parse()? else { return Ok(()) };
     let demo = opts.demo.then(demo::create).transpose()?;
@@ -158,7 +124,7 @@ fn run() -> io::Result<()> {
         if opts.force_color {
             crossterm::style::force_color_output(true);
         }
-        interactive(app)
+        terminal::run(app)
     }
 }
 
