@@ -6,8 +6,8 @@ description = "互動式 Git 歷史與分支圖瀏覽器"
 publish = false
 
 [dependencies]
-crossterm = "0.28.1"
-ratatui = { version = "0.29.0", default-features = false, features = ["crossterm"] }
+crossterm = "0.29.0"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 unicode-width = "0.2"
 unicode-segmentation = "1.12"
 tempfile = "3"
