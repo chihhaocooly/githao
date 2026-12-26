@@ -268,4 +268,17 @@ fn shortcuts(f: &mut Frame, app: &App, w: u16, y: u16) {
         Mode::Help(_) => "↑↓ 捲動  Esc 關閉說明",
     };
     put(f, x, y, room, actions, ink(TEXT));
+    let redraw_hint = "Ctrl+L 重畫";
+    if matches!(app.mode, Mode::Browse | Mode::Expanded(_) | Mode::Detail(_))
+        && width(actions) + 2 + width(redraw_hint) < room
+    {
+        put(
+            f,
+            w - width(redraw_hint) - 1,
+            y,
+            room,
+            redraw_hint,
+            ink(DIM),
+        );
+    }
 }
