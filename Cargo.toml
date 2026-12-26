@@ -1,6 +1,6 @@
 [package]
 name = "githao"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "互動式 Git 歷史與分支圖瀏覽器"
 publish = false
