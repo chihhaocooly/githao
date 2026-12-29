@@ -17,7 +17,8 @@ pub use sync::{Direction, Transfer, Upstream};
 const MAX_DIFF_BYTES: u64 = 1024 * 1024;
 // 所有檢視都只需要純文字，避免呼叫專案設定的外部差異及轉檔程式。
 const DIFF_OPTIONS: [&str; 3] = ["--no-color", "--no-ext-diff", "--no-textconv"];
-const LOG_FORMAT: &str = "--format=%H%x00%P%x00%as%x00%an%x00%s";
+const LOG_FORMAT: &str = "--format=%H%x00%P%x00%ad%x00%an%x00%s";
+const LOG_DATE: &str = "--date=format:%Y-%m-%d %H:%M";
 const REF_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +52,7 @@ pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,
     pub author: String,
-    pub day: String,
+    pub authored_at: String,
     pub summary: String,
     pub labels: Vec<Label>,
 }
@@ -66,7 +67,7 @@ impl Commit {
     }
 
     pub fn matches(&self, query: &str) -> bool {
-        [&self.summary, &self.id, &self.author, &self.day]
+        [&self.summary, &self.id, &self.author, &self.authored_at]
             .into_iter()
             .chain(self.labels.iter().map(|label| &label.name))
             .any(|s| s.to_lowercase().contains(query))
@@ -235,6 +236,7 @@ impl Repository {
             "--no-show-signature",
             "--no-notes",
             &limit,
+            LOG_DATE,
             LOG_FORMAT,
         ];
         if let Some(selected) = &filter.branch {
@@ -267,7 +269,7 @@ impl Repository {
         } else {
             lines.extend([
                 commit.id.clone(),
-                format!("{}   {}", commit.author, commit.day),
+                format!("{}   {}", commit.authored_at, commit.author),
                 String::new(),
             ]);
             cmd.args([

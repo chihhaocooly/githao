@@ -4,6 +4,9 @@ use crate::{
     graph::Glyph,
 };
 
+const DATE_TIME_WIDTH: u16 = 16;
+const MIN_SUMMARY_WIDTH: u16 = 30;
+
 struct Columns {
     summary: u16,
     room: u16,
@@ -15,18 +18,18 @@ struct Columns {
 impl Columns {
     fn new(w: u16, start: u16) -> Self {
         let mut end = w - 1;
-        let mut allocate = |size: u16| {
-            if end < start + size + 30 {
+        let mut allocate = |size: u16, reserve: u16| {
+            if end < start + size + reserve + MIN_SUMMARY_WIDTH {
                 return None;
             }
             end -= size;
             Some(end)
         };
-        let hash = allocate(8);
-        // 寬度不足時先保留日期。寬畫面依照日期、作者、提交碼的順序排列。
-        let can_fit_both = w >= start + 65;
-        let author = if can_fit_both { allocate(14) } else { None };
-        let date = allocate(12);
+        let hash = allocate(8, 0);
+        // 從右往左排欄位，只有能保留完整日期時間時才把作者放在第一行。
+        let date_space = DATE_TIME_WIDTH + 2;
+        let author = allocate(14, date_space);
+        let date = allocate(date_space, 0);
         Self {
             summary: start,
             room: end - start - 1,
@@ -40,7 +43,7 @@ impl Columns {
         for (x, name) in [
             (Some(1), "分支圖"),
             (Some(self.summary), "提交說明"),
-            (self.date, "日期"),
+            (self.date, "日期時間"),
             (self.author, "作者"),
             (self.hash, "提交碼"),
         ] {
@@ -54,7 +57,7 @@ impl Columns {
             return;
         }
         for (x, space, value) in [
-            (self.date, 10, c.day.as_str()),
+            (self.date, DATE_TIME_WIDTH, c.authored_at.as_str()),
             (self.author, 12, &c.author),
             (self.hash, 7, c.short_id()),
         ] {
@@ -63,11 +66,11 @@ impl Columns {
             }
         }
         let mut extra = Vec::new();
+        if self.date.is_none() {
+            extra.push(c.authored_at.as_str());
+        }
         if self.hash.is_none() {
             extra.push(c.short_id());
-        }
-        if self.date.is_none() {
-            extra.push(&c.day);
         }
         if self.author.is_none() {
             extra.push(&c.author);

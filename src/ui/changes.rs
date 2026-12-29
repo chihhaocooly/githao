@@ -101,7 +101,7 @@ fn metadata(f: &mut Frame, area: Rect, c: &Commit) {
         };
         lines.push(format!("提交  {id}"));
         lines.push(format!("作者  {}", c.author));
-        lines.push(format!("日期  {}", c.day));
+        lines.push(format!("時間  {}", c.authored_at));
     }
     if !c.parents.is_empty() {
         let parents = c
