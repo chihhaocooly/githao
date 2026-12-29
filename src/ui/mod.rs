@@ -205,7 +205,13 @@ fn footer(f: &mut Frame, app: &App, w: u16, h: u16) {
                 .collect::<Vec<_>>()
                 .join("  ");
             (
-                format!("{}  {}  {}  {}", c.short_id(), c.author, c.day, labels),
+                format!(
+                    "{}  {}  {}  {}",
+                    c.authored_at,
+                    c.short_id(),
+                    c.author,
+                    labels
+                ),
                 DIM,
             )
         }

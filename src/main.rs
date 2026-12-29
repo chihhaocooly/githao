@@ -103,7 +103,7 @@ fn plain(app: &App) -> io::Result<()> {
             out,
             "{:<w$} {} {}",
             glyphs(&row.link),
-            commit.day,
+            commit.authored_at,
             commit.author
         )?;
     }

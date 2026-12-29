@@ -203,6 +203,44 @@ fn demo_real_git_actions_are_read_only() {
 }
 
 #[test]
+fn commit_time_keeps_author_timezone_and_minutes_at_all_widths() {
+    let tmp = tempfile::tempdir().unwrap();
+    raw_git(tmp.path(), &["init", "-q", "--template=", "-b", "main"]);
+    raw_git(
+        tmp.path(),
+        &[
+            "-c",
+            "user.name=Demo",
+            "-c",
+            "user.email=demo@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--date=2025-01-02T07:05:49+0545",
+            "-qm",
+            "測試",
+        ],
+    );
+    let mut app = App::new(Repository::demo(&tmp), 10).unwrap();
+    let expected = "2025-01-02 07:05";
+    for w in 32..=96 {
+        let view = screen(&mut app, w, 16);
+        let mut row = view.lines().skip(3).take(2);
+        assert!(row.any(|line| line.contains(expected)), "寬度 {w}\n{view}");
+    }
+    let commit = app.current().unwrap();
+    assert!(commit.matches("2025-01-02") && commit.matches("07:05"));
+    assert!(!commit.matches("07:05:49"));
+    key(&mut app, K::Enter);
+    assert!(screen(&mut app, 72, 24).contains("時間  2025-01-02 07:05"));
+    key(&mut app, K::Esc);
+    key(&mut app, K::Char('d'));
+    let Mode::Detail(patch) = &app.mode else {
+        panic!("未開啟整筆變更詳情")
+    };
+    assert!(patch.lines.iter().any(|line| line.contains(expected)));
+}
+
+#[test]
 fn narrow_wide_and_mouse_events() {
     let tmp = demo::create().unwrap();
     let mut app = App::new(Repository::demo(&tmp), 500).unwrap();

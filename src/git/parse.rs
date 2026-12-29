@@ -107,7 +107,7 @@ pub(super) fn commits(
     let mut result = Vec::new();
     let mut fields = raw.split_terminator('\0');
     while let Some(id) = fields.next() {
-        let (Some(p), Some(day), Some(author), Some(summary)) =
+        let (Some(p), Some(authored_at), Some(author), Some(summary)) =
             (fields.next(), fields.next(), fields.next(), fields.next())
         else {
             return Err(io::Error::other("不完整的 Git 歷史"));
@@ -119,7 +119,7 @@ pub(super) fn commits(
             id: id.to_owned(),
             parents: p.split_whitespace().map(str::to_string).collect(),
             author: clean(author),
-            day: clean(day),
+            authored_at: clean(authored_at),
             summary: clean(summary),
             labels: labels.remove(id).unwrap_or_default(),
         });
@@ -142,8 +142,9 @@ mod tests {
     #[test]
     fn nul_safe_log_and_sha256() {
         let id = "a".repeat(64);
-        let raw = format!("{id}\0\02025-01-02\0作者\0包含|和\x1b[31m控制碼\0");
+        let raw = format!("{id}\0\02025-01-02 07:05\0作者\0包含|和\x1b[31m控制碼\0");
         let rows = commits(&raw, HashMap::new()).unwrap();
+        assert_eq!(rows[0].authored_at, "2025-01-02 07:05");
         assert_eq!(rows[0].summary, "包含|和 [31m控制碼");
         assert!(commits("invalid\0", HashMap::new()).is_err());
     }
