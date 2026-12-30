@@ -65,7 +65,8 @@ impl Repository {
             // 連結工作樹的 .git 是檔案，一般專案的 .git 是目錄。
             if path.join(".git").exists()
                 && let Ok(repo) = Self::open(&path)
-                && repo.path == path
+                // Windows 的 canonicalize 會加上延伸路徑前綴，Git 回傳的根目錄也要用相同格式比較。
+                && repo.path.canonicalize().is_ok_and(|root| root == path)
             {
                 repos.push(repo);
             }

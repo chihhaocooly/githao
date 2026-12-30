@@ -116,15 +116,16 @@ pub fn run(mut app: App) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{demo, git::Repository};
-    use crossterm::event::{KeyEvent, MouseButton, MouseEvent};
-    use ratatui::{
-        TerminalOptions, Viewport,
-        backend::{CrosstermBackend, TestBackend},
-        layout::Rect,
-    };
+    use crossterm::event::{KeyEvent, MouseEvent};
+    use ratatui::backend::TestBackend;
 
+    // Windows 直接透過 WinAPI 設定滑鼠，無法在記憶體輸出中檢查 ANSI 控制碼。
+    #[cfg(not(windows))]
     #[test]
     fn clicks_and_focus_reports_do_not_request_more_focus_reports() {
+        use crossterm::event::MouseButton;
+        use ratatui::{TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
+
         let tmp = demo::create().unwrap();
         let mut app = App::new(Repository::demo(&tmp), 10).unwrap();
         let mut output = Vec::new();
@@ -158,6 +159,25 @@ mod tests {
         assert!(!stream.contains("\x1b[?1004h"));
         assert!(!stream.contains("\x1b[2J"));
         assert_eq!(stream.matches("\x1b[?1006h").count(), 3);
+    }
+
+    #[test]
+    fn releasing_enter_does_not_open_the_first_file() {
+        let tmp = demo::create().unwrap();
+        let mut app = App::new(Repository::demo(&tmp), 10).unwrap();
+        let enter = |kind| {
+            Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+                kind,
+            ))
+        };
+        assert_eq!(dispatch(&mut app, enter(KeyEventKind::Press)), Redraw::Diff);
+        assert_eq!(
+            dispatch(&mut app, enter(KeyEventKind::Release)),
+            Redraw::Skip
+        );
+        assert!(matches!(app.mode, Mode::Expanded(ref detail) if detail.patch.is_none()));
     }
 
     #[test]

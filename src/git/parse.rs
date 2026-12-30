@@ -69,7 +69,13 @@ pub(super) fn labels(
             name: clean(name),
             kind,
         };
-        if kind == Kind::Local && name == history.branch {
+        // HEAD 可指向遠端 ref，不能從 status 的佔位字串或相同的提交碼推斷目前分支。
+        if kind == Kind::Local
+            && name == history.branch
+            && history.head.as_deref() == Some(target)
+            && fields.next() == Some("*")
+        {
+            history.has_local_head = true;
             history.remote_upstream = Upstream::parse(fields);
         }
         if label.is_branch() {
@@ -82,9 +88,10 @@ pub(super) fn labels(
     }
     if let Some(id) = &history.head {
         let list = labels.entry(id.clone()).or_default();
-        if let Some(index) = list
-            .iter()
-            .position(|r| r.kind == Kind::Local && r.name == history.branch)
+        if history.has_local_head
+            && let Some(index) = list
+                .iter()
+                .position(|r| r.kind == Kind::Local && r.name == history.branch)
         {
             list.swap(0, index);
         } else {
@@ -130,6 +137,21 @@ pub(super) fn commits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_branch_at_the_same_commit_is_not_proof_of_a_local_head() {
+        let id = "a".repeat(40);
+        let raw = format!("# branch.oid {id}\0# branch.head main\0");
+        let mut history = status(raw.as_bytes()).unwrap();
+        let refs = format!(
+            "refs/heads/main\0{id}\0\0 \0refs/remotes/origin/main\0origin\0refs/heads/main\n\
+             refs/heads/topic\0{id}\0\0 \0\0\0\n\
+             refs/remotes/origin/main\0{id}\0\0*\0\0\0\n"
+        );
+        labels(&refs, &mut history, false);
+        assert!(!history.can_merge(&history.branches[1]));
+        assert!(history.remote_upstream.is_none());
+    }
 
     #[test]
     fn status_rename_consumes_old_path_and_newline_is_safe() {

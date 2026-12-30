@@ -19,7 +19,7 @@ const MAX_DIFF_BYTES: u64 = 1024 * 1024;
 const DIFF_OPTIONS: [&str; 3] = ["--no-color", "--no-ext-diff", "--no-textconv"];
 const LOG_FORMAT: &str = "--format=%H%x00%P%x00%ad%x00%an%x00%s";
 const LOG_DATE: &str = "--date=format:%Y-%m-%d %H:%M";
-const REF_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
+const REF_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -79,6 +79,7 @@ pub struct History {
     pub commits: Vec<Commit>,
     pub branch: String,
     pub head: Option<String>,
+    has_local_head: bool,
     pub remote_upstream: Option<Upstream>,
     pub changes: Vec<Change>,
     pub branches: Vec<Branch>,

@@ -42,9 +42,9 @@ impl Upstream {
 impl History {
     pub fn upstream_for(&self, branch: &Branch) -> Option<&Upstream> {
         let upstream = self.remote_upstream.as_ref()?;
-        (branch.label.kind == Kind::Local
+        (self.has_local_head
+            && branch.label.kind == Kind::Local
             && branch.label.name == self.branch
-            && !matches!(self.branch.as_str(), "" | "(detached)" | "(null)")
             && !self.branch.contains([' ', '�'])
             && Some(&branch.id) == self.head.as_ref()
             && self.remotes.contains(&upstream.remote))

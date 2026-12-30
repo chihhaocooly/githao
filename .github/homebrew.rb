@@ -6,13 +6,14 @@ version = tag.delete_prefix("v")
 base = "https://github.com/chihhaocooly/githao/releases/download/#{tag}"
 
 # 直接從公開的壓縮檔計算校驗碼，避免重跑工作流程時使用另一份建置結果。
-def archive(tag, arch)
-  name = "githao-#{tag}-macos-#{arch}.zip"
-  [name, Digest::SHA256.file("dist/#{name}").hexdigest]
+def checksum(name)
+  Digest::SHA256.file("dist/#{name}").hexdigest
 end
 
-arm_name, arm_sha = archive(tag, "arm64")
-intel_name, intel_sha = archive(tag, "x86_64")
+mac_arm = "githao-#{tag}-macos-arm64.zip"
+mac_intel = "githao-#{tag}-macos-x86_64.zip"
+linux_arm = "githao-#{tag}-linux-arm64.tar.gz"
+linux_intel = "githao-#{tag}-linux-x86_64.tar.gz"
 
 puts <<~FORMULA
   class Githao < Formula
@@ -20,17 +21,29 @@ puts <<~FORMULA
     homepage "https://github.com/chihhaocooly/githao"
     version "#{version}"
 
-    on_arm do
-      url "#{base}/#{arm_name}"
-      sha256 "#{arm_sha}"
+    on_macos do
+      on_arm do
+        url "#{base}/#{mac_arm}"
+        sha256 "#{checksum(mac_arm)}"
+      end
+
+      on_intel do
+        url "#{base}/#{mac_intel}"
+        sha256 "#{checksum(mac_intel)}"
+      end
     end
 
-    on_intel do
-      url "#{base}/#{intel_name}"
-      sha256 "#{intel_sha}"
-    end
+    on_linux do
+      on_arm do
+        url "#{base}/#{linux_arm}"
+        sha256 "#{checksum(linux_arm)}"
+      end
 
-    depends_on :macos
+      on_intel do
+        url "#{base}/#{linux_intel}"
+        sha256 "#{checksum(linux_intel)}"
+      end
+    end
 
     def install
       bin.install "githao"
