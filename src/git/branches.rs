@@ -54,8 +54,7 @@ impl History {
 
     pub fn can_merge(&self, source: &Branch) -> bool {
         let label = &source.label;
-        self.head.is_some()
-            && !matches!(self.branch.as_str(), "" | "(detached)" | "(null)")
+        self.has_local_head
             && label.is_branch()
             && !(label.kind == Kind::Local && label.name == self.branch)
             // 顯示名稱若經過控制字元或無效 UTF-8 替換，不能拿來識別寫入目標。
