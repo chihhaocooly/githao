@@ -6,7 +6,13 @@
 
 ## 安裝
 
-Apple Silicon 和 Intel Mac 都可以用 [Homebrew](https://brew.sh/zh-tw/) 安裝。請先確認 `git --version` 可以執行。Homebrew 會依處理器選擇已編譯的版本，不需要安裝 Rust。
+GitHao 支援 macOS 與 Linux 的 ARM64、x86_64 架構。請先確認 `git --version` 可以執行。
+
+> v0.1.2 及更早的版本只提供 macOS 預編譯檔。若 [最新版本](https://github.com/chihhaocooly/githao/releases/latest) 尚未列出 Linux 壓縮檔，Linux 使用者請先[從原始碼安裝](#從原始碼安裝)。
+
+### Homebrew
+
+[Homebrew](https://brew.sh/zh-tw/) 會依作業系統和處理器選擇預編譯檔，不需要安裝 Rust。
 
 ```bash
 brew install chihhaocooly/tap/githao
@@ -15,7 +21,36 @@ githao --demo --color
 
 更新時執行 `brew update` 和 `brew upgrade chihhaocooly/tap/githao`。解除安裝用 `brew uninstall chihhaocooly/tap/githao`。
 
-也可以從 [GitHub Releases](https://github.com/chihhaocooly/githao/releases/latest) 下載 ZIP。Apple Silicon 請選 `arm64`，Intel 請選 `x86_64`。在只放有該 ZIP 和同版 `SHA256SUMS` 的資料夾執行 `shasum -a 256 --check --ignore-missing SHA256SUMS`，確認對應檔名顯示 `OK`，再解壓縮並執行 `./githao --demo --color`。這些檔案未經 Apple Developer ID 簽署與公證。
+### 下載預編譯檔
+
+執行 `uname -m` 確認架構，從 [GitHub Releases](https://github.com/chihhaocooly/githao/releases/latest) 下載對應的壓縮檔和同一版的 `SHA256SUMS`，將兩個檔案放進空資料夾。
+
+| 作業系統 | `uname -m` | 壓縮檔結尾 |
+| --- | --- | --- |
+| Linux | `x86_64` | `-linux-x86_64.tar.gz` |
+| Linux | `aarch64` 或 `arm64` | `-linux-arm64.tar.gz` |
+| macOS（Apple Silicon） | `arm64` | `-macos-arm64.zip` |
+| macOS（Intel） | `x86_64` | `-macos-x86_64.zip` |
+
+在該資料夾執行下列指令，先確認下載的檔名顯示 `OK`，再解壓縮並試跑。
+
+**Linux** 預編譯檔採用靜態連結的 musl。以下指令使用 GNU `sha256sum`。
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS &&
+  tar -xzf githao-*-linux-*.tar.gz &&
+  ./githao --demo --color
+```
+
+**macOS** 預編譯檔未經 Apple Developer ID 簽署與公證。
+
+```bash
+shasum -a 256 --check --ignore-missing SHA256SUMS &&
+  unzip githao-*-macos-*.zip &&
+  ./githao --demo --color
+```
+
+### 從原始碼安裝
 
 若要直接從 GitHub 編譯最新版，請先安裝支援 Rust 2024 edition 的工具鏈，再執行 `cargo install --git https://github.com/chihhaocooly/githao.git --locked githao`。若曾用其他方式安裝，請用 `type -a githao` 確認目前執行的是哪一份。
 
@@ -129,7 +164,17 @@ Git 會依專案設定快轉或建立合併提交。若出現衝突，githao 會
 
 ## 建置與驗證
 
-執行已編譯的版本需要 Git。開發需要支援 Rust 2024 edition 的工具鏈。第一版在 Apple Silicon macOS 上以 Rust 1.100.1 和 Git 2.54.0 驗證。
+執行已編譯的版本需要 Git。開發需要支援 Rust 2024 edition 的工具鏈。若要在 Linux 上重現發佈版的建置，先在同一個終端機設定目標架構和連結器。
+
+```bash
+arch=$(uname -m)
+export CARGO_BUILD_TARGET="${arch/arm64/aarch64}-unknown-linux-musl"
+rustup target add "$CARGO_BUILD_TARGET"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+```
+
+一般開發可略過上述設定，直接執行下列指令。
 
 ```bash
 cargo fmt --check
@@ -137,7 +182,7 @@ cargo check --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
-./target/release/githao --demo --color
+cargo run --release --locked -- --demo --color
 ```
 
 若使用指向 `target/release/githao` 的符號連結，移動專案或執行 `cargo clean` 後需重建執行檔或更新連結。
@@ -151,6 +196,6 @@ git tag -a v0.1.1 -m "填入本版更新內容"
 git push origin v0.1.1
 ```
 
-[發佈流程](.github/workflows/release.yml) 只接受與執行檔版本一致的 `v主版號.次版號.修訂號`。兩種 Mac 都通過測試後，流程會發佈 ZIP 與 `SHA256SUMS`，下載公開檔案核對校驗碼，更新 [Homebrew Tap](https://github.com/chihhaocooly/homebrew-tap)，並在兩種 Mac 上透過 Homebrew 安裝與試跑。
+[發佈流程](.github/workflows/release.yml) 只接受與執行檔版本一致的 `v主版號.次版號.修訂號`。macOS 和 Linux 的 ARM64、x86_64 四種組合都通過測試與試跑後，流程會發佈兩份 macOS ZIP、兩份 Linux `.tar.gz` 和一份涵蓋四個檔案的 `SHA256SUMS`。流程會重新下載公開檔案、核對校驗碼，再更新 [Homebrew Tap](https://github.com/chihhaocooly/homebrew-tap)，並在四種環境分別執行 `brew install` 與 `brew test`。
 
 Tap 使用專屬的可寫入部署金鑰，私鑰保存在本專案的 Actions Secret `HOMEBREW_TAP_DEPLOY_KEY`。若 Release 已公開但 Tap 更新失敗，修正權限後在 GitHub Actions 重新執行失敗的工作即可。不要移動已發佈的標籤或替換壓縮檔。
