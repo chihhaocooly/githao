@@ -6,11 +6,38 @@
 
 ## 安裝
 
-GitHao 支援 macOS 與 Linux 的 ARM64、x86_64 架構。請先確認 `git --version` 可以執行。
+GitHao 的建置目標包含 Windows、macOS 與 Linux 的 ARM64、x86_64 架構。請先確認 `git --version` 可以執行。
 
-> v0.1.2 及更早的版本只提供 macOS 預編譯檔。若 [最新版本](https://github.com/chihhaocooly/githao/releases/latest) 尚未列出 Linux 壓縮檔，Linux 使用者請先[從原始碼安裝](#從原始碼安裝)。
+> v0.1.3 及更早的版本只提供 macOS 預編譯檔。若 [最新版本](https://github.com/chihhaocooly/githao/releases/latest) 尚未列出你的平台，請先[從原始碼安裝](#從原始碼安裝)。
 
-### Homebrew
+### Windows 免安裝版
+
+先安裝 [Git for Windows](https://git-scm.com/install/windows)。在「設定 → 系統 → 關於」查看「系統類型」，從 [GitHub Releases](https://github.com/chihhaocooly/githao/releases/latest) 下載對應的 ZIP 和同一版的 `SHA256SUMS`，放進同一個空資料夾。
+
+| 系統類型 | 壓縮檔結尾 |
+| --- | --- |
+| x64（Intel 或 AMD） | `-windows-x86_64.zip` |
+| ARM64 | `-windows-arm64.zip` |
+
+在該資料夾開啟 PowerShell，執行以下指令。校驗通過後會解壓縮並開啟示範專案。ZIP 內只有 `githao.exe`，不需要安裝 Rust。
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $zip = @(Get-ChildItem -File -Filter 'githao-*-windows-*.zip')
+    if ($zip.Count -ne 1) { throw '請只放一份 Windows ZIP' }
+    $hash = (Get-FileHash -LiteralPath $zip[0].FullName -Algorithm SHA256).Hash
+    if ((Get-Content -LiteralPath .\SHA256SUMS) -notcontains "$hash  $($zip[0].Name)") {
+        throw '校驗失敗，請確認 ZIP 和 SHA256SUMS 來自同一版本'
+    }
+    Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath .\githao
+    .\githao\githao.exe --demo --color
+}
+```
+
+按 `q` 離開。把解壓後的 `githao` 資料夾移到固定位置，將該資料夾加入使用者環境變數 `Path`，重開終端機後就能在任何 Git 專案執行 `githao`。也可以直接指定執行檔與專案路徑，例如 `.\githao\githao.exe -C "C:\Projects\我的專案"`。若終端機攔截右鍵，按 `m` 即可開啟選單。
+
+### Homebrew（macOS、Linux）
 
 [Homebrew](https://brew.sh/zh-tw/) 會依作業系統和處理器選擇預編譯檔，不需要安裝 Rust。
 
@@ -21,7 +48,7 @@ githao --demo --color
 
 更新時執行 `brew update` 和 `brew upgrade chihhaocooly/tap/githao`。解除安裝用 `brew uninstall chihhaocooly/tap/githao`。
 
-### 下載預編譯檔
+### 下載 macOS 或 Linux 預編譯檔
 
 執行 `uname -m` 確認架構，從 [GitHub Releases](https://github.com/chihhaocooly/githao/releases/latest) 下載對應的壓縮檔和同一版的 `SHA256SUMS`，將兩個檔案放進空資料夾。
 
@@ -52,7 +79,7 @@ shasum -a 256 --check --ignore-missing SHA256SUMS &&
 
 ### 從原始碼安裝
 
-若要直接從 GitHub 編譯最新版，請先安裝支援 Rust 2024 edition 的工具鏈，再執行 `cargo install --git https://github.com/chihhaocooly/githao.git --locked githao`。若曾用其他方式安裝，請用 `type -a githao` 確認目前執行的是哪一份。
+若要直接從 GitHub 編譯主分支，請先安裝支援 Rust 2024 edition 的工具鏈。Windows 使用 MSVC 工具鏈，需安裝 Visual Studio Build Tools 的「使用 C++ 的桌面開發」及對應架構的編譯工具。執行 `cargo install --git https://github.com/chihhaocooly/githao.git --locked githao`。若曾用其他方式安裝，請用 `type -a githao`（PowerShell 用 `Get-Command githao -All`）確認目前執行的是哪一份。
 
 ## 第一次使用
 
@@ -187,6 +214,8 @@ cargo run --release --locked -- --demo --color
 
 若使用指向 `target/release/githao` 的符號連結，移動專案或執行 `cargo clean` 後需重建執行檔或更新連結。
 
+Windows 使用 `x86_64-pc-windows-msvc` 或 `aarch64-pc-windows-msvc`。PR 和推送到 `main` 時，GitHub Actions 會在兩種原生 Windows 環境分別測試、建置、核對執行檔架構，並解壓 ZIP 執行 `githao.exe --demo --print`。若要在發版前試用，可到該次 Actions 執行頁下載 `githao-windows-x86_64` 或 `githao-windows-arm64` 成品（保留 3 天），解開外層壓縮檔及內含的預覽版 ZIP 後，在 Windows Terminal 執行 `.\githao.exe --demo --color`，確認繁體中文、分支線、右鍵和滾輪操作。
+
 ## 發佈新版
 
 先更新 `Cargo.toml` 的版本，執行 `cargo check` 同步 `Cargo.lock`，將兩個檔案一起提交到 `main`。確認 GitHub Actions 測試通過後，在同一筆提交加上版本標籤。以下用 `0.1.1` 示範，標籤註解會成為 Release 說明。
@@ -196,6 +225,6 @@ git tag -a v0.1.1 -m "填入本版更新內容"
 git push origin v0.1.1
 ```
 
-[發佈流程](.github/workflows/release.yml) 只接受與執行檔版本一致的 `v主版號.次版號.修訂號`。macOS 和 Linux 的 ARM64、x86_64 四種組合都通過測試與試跑後，流程會發佈兩份 macOS ZIP、兩份 Linux `.tar.gz` 和一份涵蓋四個檔案的 `SHA256SUMS`。流程會重新下載公開檔案、核對校驗碼，再更新 [Homebrew Tap](https://github.com/chihhaocooly/homebrew-tap)，並在四種環境分別執行 `brew install` 與 `brew test`。
+[發佈流程](.github/workflows/release.yml) 只接受與執行檔版本一致的 `v主版號.次版號.修訂號`。Windows、macOS 和 Linux 的 ARM64、x86_64 六種組合都通過測試與試跑後，流程會發佈兩份 Windows ZIP、兩份 macOS ZIP、兩份 Linux `.tar.gz` 和涵蓋六個檔案的 `SHA256SUMS`。流程會重新下載公開檔案、核對校驗碼，再更新 [Homebrew Tap](https://github.com/chihhaocooly/homebrew-tap)，並在 macOS 和 Linux 的四種環境分別執行 `brew install` 與 `brew test`。
 
 Tap 使用專屬的可寫入部署金鑰，私鑰保存在本專案的 Actions Secret `HOMEBREW_TAP_DEPLOY_KEY`。若 Release 已公開但 Tap 更新失敗，修正權限後在 GitHub Actions 重新執行失敗的工作即可。不要移動已發佈的標籤或替換壓縮檔。

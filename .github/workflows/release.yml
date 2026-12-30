@@ -32,31 +32,54 @@ jobs:
             platform: linux
             arch: x86_64
             target: x86_64-unknown-linux-musl
+          - runner: windows-2025
+            platform: windows
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            platform: windows
+            arch: arm64
+            target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
     env:
       ARCH: ${{ matrix.arch }}
       CARGO_BUILD_TARGET: ${{ matrix.target }}
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
-      BINARY: target/${{ matrix.target }}/release/githao
+      BINARY: target/${{ matrix.target }}/release/githao${{ matrix.platform == 'windows' && '.exe' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 安裝 Linux 靜態連結目標
-        if: runner.os == 'Linux'
+      - name: 安裝 Rust 編譯目標
+        if: runner.os != 'macOS'
         run: rustup target add "$CARGO_BUILD_TARGET"
       - name: 檢查格式與程式碼
         run: |
           cargo fmt --check
           cargo check --locked --all-targets
           cargo clippy --locked --all-targets -- -D warnings
-      - name: 測試、編譯並試跑
+      - name: 測試並建置發佈版
         run: |
           cargo test --locked
-          export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          export RUSTFLAGS="--remap-path-prefix=${USERPROFILE:-$HOME}=/build"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # 免安裝版不依賴額外安裝的 Visual C++ 執行階段。
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
           cargo build --locked --release
+      - name: 核對版本標籤
+        if: github.ref_type == 'tag'
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$("$BINARY" --version)" = "githao ${GITHUB_REF_NAME#v}"
+      - name: 驗證 macOS 或 Linux 架構並試跑
+        if: runner.os != 'Windows'
+        run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             case "$ARCH" in
               arm64) machine="ARM aarch64" ;;
@@ -68,19 +91,34 @@ jobs:
             test "$(lipo -archs "$BINARY")" = "$ARCH"
           fi
           "$BINARY" --demo --print
-      - name: 確認正式版本並打包
-        if: github.ref_type == 'tag'
-        shell: bash
+      - name: 打包 macOS 或 Linux 正式版
+        if: github.ref_type == 'tag' && runner.os != 'Windows'
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$("$BINARY" --version)" = "githao ${GITHUB_REF_NAME#v}"
           if [[ "$RUNNER_OS" == Linux ]]; then
             tar -czf "githao-$GITHUB_REF_NAME-linux-$ARCH.tar.gz" -C "$(dirname "$BINARY")" githao
           else
             zip -jX "githao-$GITHUB_REF_NAME-macos-$ARCH.zip" "$BINARY"
           fi
+      - name: 驗證 Windows 架構、打包並解壓試跑
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # ARM64 也能執行 x64 程式，必須核對執行檔本身的架構。
+          $expected = @{ x86_64 = 'Amd64'; arm64 = 'Arm64' }[$env:ARCH]
+          $reader = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($env:BINARY))
+          try {
+            $machine = $reader.PEHeaders.CoffHeader.Machine.ToString()
+            if ($machine -ne $expected) { throw "架構錯誤，預期 $expected，實際為 $machine" }
+          } finally {
+            $reader.Dispose()
+          }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'preview' }
+          $zip = "githao-$version-windows-$env:ARCH.zip"
+          Compress-Archive -LiteralPath $env:BINARY -DestinationPath $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/試用 GitHao"
+          & "$env:RUNNER_TEMP/試用 GitHao/githao.exe" --demo --print
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || runner.os == 'Windows'
         with:
           name: githao-${{ matrix.platform }}-${{ matrix.arch }}
           path: githao-*-${{ matrix.platform }}-${{ matrix.arch }}.*
@@ -105,7 +143,7 @@ jobs:
           path: dist
           pattern: githao-*
           merge-multiple: true
-      - name: 發佈 macOS、Linux 壓縮檔及校驗碼
+      - name: 發佈 macOS、Linux、Windows 壓縮檔及校驗碼
         working-directory: dist
         shell: bash
         env:
@@ -121,6 +159,7 @@ jobs:
           archives=(
             "githao-$GITHUB_REF_NAME-macos-"{arm64,x86_64}.zip
             "githao-$GITHUB_REF_NAME-linux-"{arm64,x86_64}.tar.gz
+            "githao-$GITHUB_REF_NAME-windows-"{arm64,x86_64}.zip
           )
           sha256sum "${archives[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --notes-from-tag \

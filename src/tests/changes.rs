@@ -238,8 +238,14 @@ fn literal_paths_rename_delete_and_binary_have_separate_patches() {
     fs::create_dir(dir.join("swap")).unwrap();
     fs::write(dir.join("swap/child"), "child\n").unwrap();
     fs::write(dir.join("x.txt"), "after\n").unwrap();
-    fs::write(dir.join("*.txt"), "literal\n").unwrap();
-    fs::write(dir.join(":(exclude)\n\t.txt"), "special\n").unwrap();
+    // Windows 不允許星號、冒號或控制字元。[x] 仍能驗證 Git 沒有把檔名當成萬用字元。
+    let (pattern, special) = if cfg!(windows) {
+        ("[x].txt", "含 空白.txt")
+    } else {
+        ("*.txt", ":(exclude)\n\t.txt")
+    };
+    fs::write(dir.join(pattern), "literal\n").unwrap();
+    fs::write(dir.join(special), "special\n").unwrap();
     fs::write(dir.join("data.bin"), [0, 1, 2]).unwrap();
     save(dir);
     let mut app = App::new(Repository::demo(&tmp), 1).unwrap();
@@ -256,9 +262,10 @@ fn literal_paths_rename_delete_and_binary_have_separate_patches() {
     assert_eq!(find("x.txt").stat, Some((1, 1)));
     assert_eq!(find("swap").status, "D");
     assert_eq!(find("舊 名.txt → 新 名.txt").status, "R");
-    assert!(patch("*.txt").contains("+literal"));
-    assert!(!patch("*.txt").contains("+after"));
-    assert!(patch(":(exclude)  .txt").contains("+special"));
+    let literal = patch(pattern);
+    assert!(literal.contains("+literal"));
+    assert!(!literal.contains("+after"));
+    assert!(patch(&special.replace(['\n', '\t'], " ")).contains("+special"));
     assert!(patch("swap").contains("-removed"));
     assert!(!patch("swap").contains("+child"));
     assert!(patch("swap/child").contains("+child"));
