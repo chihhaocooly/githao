@@ -11,12 +11,13 @@ permissions:
 
 jobs:
   build:
-    name: 測試與建置 (${{ matrix.platform }}-${{ matrix.arch }})
+    # main 的必要檢查沿用原本兩個 macOS 工作名稱。
+    name: 測試與建置 (${{ matrix.platform == 'macos' && matrix.arch || format('{0}-{1}', matrix.platform, matrix.arch) }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             platform: macos
             arch: arm64
             target: aarch64-apple-darwin
@@ -210,7 +211,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [macos-15, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
